@@ -1,0 +1,32 @@
+# Never commit Firebase Admin credentials or private runtime configuration.
+*firebase-adminsdk*.json
+**/firebase-admin.json
+**/service-account*.json
+smart_scarecrow/lib/firebase_options.dart
+smart_scarecrow/android/app/google-services.json
+**/.env
+.rpi_known_hosts
+.codex-gitconfig
+
+# Python virtualenvs, caches, logs, and downloaded ML weights
+**/.venv/
+**/__pycache__/
+**/logs/
+**/models/*.caffemodel
+**/live/
+**/cloud_queue/
+**/cloud_archive/
+**/retry_queue/
+**/stored_images/
+
+# Large binaries, backups, and Flutter build artifacts
+*.apk
+*.zip
+flutterapp/
+smart_scarecrow/build/
+smart_scarecrow/.dart_tool/
+smart_scarecrow/.android-local/
+smart_scarecrow/.idea/
+smart_scarecrow/android/.gradle/
+smart_scarecrow/android/.kotlin/
+smart_scarecrow/android/local.properties

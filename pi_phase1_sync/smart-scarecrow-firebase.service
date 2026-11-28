@@ -1,0 +1,16 @@
+[Unit]
+Description=Smart Scarecrow Firestore report synchronization
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rpi
+WorkingDirectory=/home/rpi/smart-scarecrow-phase1
+ExecStart=/home/rpi/smart-scarecrow-phase1/.venv/bin/python -u /home/rpi/smart-scarecrow-phase1/sync_firebase.py
+Restart=always
+RestartSec=15
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

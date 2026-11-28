@@ -1,0 +1,353 @@
+"""Capture continuous low-latency USB webcam frames into RAM and publish camera health."""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import time
+from typing import Any
+
+from services.detector import RealtimeDetector
+
+
+def atomic_write_bytes(path: Path, data: bytes, mode: int = 0o644) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_bytes(data)
+    os.chmod(temporary, mode)
+    temporary.replace(path)
+
+
+def atomic_write_json(path: Path, payload: dict[str, Any], mode: int = 0o644) -> None:
+    encoded = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
+    atomic_write_bytes(path, encoded, mode=mode)
+
+
+def default_frame_path(live_dir: Path) -> Path:
+    shm = Path("/dev/shm")
+    if shm.is_dir() and os.access(shm, os.W_OK):
+        return shm / "scarecrow_live.jpg"
+    return live_dir / "camera" / "live.jpg"
+
+
+def update_camera_telemetry(
+    telemetry_path: Path,
+    *,
+    camera_online: bool,
+    device: str,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Merge camera_online heartbeat into live/telemetry.json without erasing other sensors."""
+    existing: dict[str, Any] = {}
+    if telemetry_path.exists():
+        try:
+            loaded = json.loads(telemetry_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                existing = loaded
+        except (OSError, json.JSONDecodeError):
+            existing = {}
+
+    configured = existing.get("configured_components")
+    if isinstance(configured, list):
+        components = [str(item) for item in configured]
+    else:
+        components = []
+    if "camera_online" not in components:
+        components.append("camera_online")
+
+    timestamp = (now or datetime.now(timezone.utc)).isoformat()
+    existing["camera_online"] = bool(camera_online)
+    existing["camera_device"] = device
+    existing["configured_components"] = components
+    existing["readings_at"] = timestamp
+    atomic_write_json(telemetry_path, existing, mode=0o644)
+    return existing
+
+
+class PersistentFfmpegReader:
+    """Streams continuous MJPEG frames from a single persistent ffmpeg process."""
+
+    def __init__(
+        self,
+        device: str,
+        width: int,
+        height: int,
+        fps: int,
+        quality: int,
+    ) -> None:
+        self.device = device
+        self.width = width
+        self.height = height
+        self.fps = fps
+        self.quality = quality
+        self._proc: subprocess.Popen[bytes] | None = None
+        self._buf = bytearray()
+
+    def _ensure_started(self) -> bool:
+        if self._proc is not None and self._proc.poll() is None:
+            return True
+        self.close()
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            return False
+        qscale = max(2, min(31, int(round(31 - (self.quality / 100.0) * 29))))
+        command = [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-fflags",
+            "nobuffer",
+            "-flags",
+            "low_delay",
+            "-f",
+            "v4l2",
+            "-video_size",
+            f"{self.width}x{self.height}",
+            "-i",
+            self.device,
+            "-f",
+            "mjpeg",
+            "-q:v",
+            str(qscale),
+            "pipe:1",
+        ]
+        try:
+            self._proc = subprocess.Popen(
+                command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                bufsize=0,
+            )
+            self._buf.clear()
+            return True
+        except OSError:
+            self._proc = None
+            return False
+
+    def read_jpeg(self) -> bytes | None:
+        if not self._ensure_started() or self._proc is None or self._proc.stdout is None:
+            return None
+        stream = self._proc.stdout
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            # Always keep the NEWEST complete JPEG frame and discard stale backlog.
+            latest_frame: bytes | None = None
+            while True:
+                soi = self._buf.find(b"\xff\xd8")
+                if soi == -1:
+                    self._buf.clear()
+                    break
+                eoi = self._buf.find(b"\xff\xd9", soi + 2)
+                if eoi == -1:
+                    if soi > 0:
+                        del self._buf[:soi]
+                    break
+                latest_frame = bytes(self._buf[soi : eoi + 2])
+                del self._buf[: eoi + 2]
+            if latest_frame is not None:
+                return latest_frame
+            chunk = stream.read(4096)
+            if not chunk:
+                self.close()
+                return None
+            self._buf.extend(chunk)
+            if len(self._buf) > 2 * 1024 * 1024:
+                self._buf.clear()
+        self.close()
+        return None
+
+    def close(self) -> None:
+        if self._proc is not None:
+            try:
+                self._proc.terminate()
+                self._proc.wait(timeout=1.5)
+            except Exception:
+                try:
+                    self._proc.kill()
+                except Exception:
+                    pass
+            self._proc = None
+        self._buf.clear()
+
+
+class UsbCameraReader:
+    """Reads continuous low-latency JPEG frames via OpenCV or persistent ffmpeg."""
+
+    def __init__(
+        self,
+        device: str,
+        width: int,
+        height: int,
+        fps: int,
+        quality: int,
+    ) -> None:
+        self.device = device
+        self.width = width
+        self.height = height
+        self.fps = fps
+        self.quality = quality
+        self._cv2: Any = None
+        self._cap: Any = None
+        self._ffmpeg = PersistentFfmpegReader(device, width, height, fps, quality)
+        try:
+            import cv2  # type: ignore
+
+            self._cv2 = cv2
+        except ImportError:
+            self._cv2 = None
+
+    def _ensure_open(self) -> bool:
+        if self._cv2 is None:
+            return False
+        if self._cap is not None and self._cap.isOpened():
+            return True
+        self.close()
+        target: Any = self.device
+        if self.device.startswith("/dev/video") and self.device[10:].isdigit():
+            target = int(self.device[10:])
+        cap = self._cv2.VideoCapture(target, self._cv2.CAP_V4L2)
+        if not cap.isOpened():
+            cap.release()
+            return False
+        cap.set(self._cv2.CAP_PROP_FRAME_WIDTH, self.width)
+        cap.set(self._cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+        cap.set(self._cv2.CAP_PROP_BUFFERSIZE, 1)
+        self._cap = cap
+        return True
+
+    def read_jpeg(self) -> bytes | None:
+        if self._cv2 is not None:
+            if not self._ensure_open():
+                return None
+            ok, frame = self._cap.read()
+            if not ok or frame is None:
+                self.close()
+                return None
+            encoded_ok, buffer = self._cv2.imencode(
+                ".jpg",
+                frame,
+                [int(self._cv2.IMWRITE_JPEG_QUALITY), self.quality],
+            )
+            if not encoded_ok:
+                return None
+            return buffer.tobytes()
+        return self._ffmpeg.read_jpeg()
+
+    def close(self) -> None:
+        if self._cap is not None:
+            try:
+                self._cap.release()
+            except Exception:
+                pass
+            self._cap = None
+        self._ffmpeg.close()
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Continuously capture low-latency USB webcam frames for Smart Scarecrow."
+    )
+    parser.add_argument("--device", default=os.getenv("CAMERA_DEVICE", "/dev/video0"))
+    parser.add_argument("--live-dir", type=Path, default=Path("live"))
+    parser.add_argument("--frame-path", type=Path, default=None)
+    parser.add_argument("--width", type=int, default=640)
+    parser.add_argument("--height", type=int, default=480)
+    parser.add_argument("--fps", type=int, default=15)
+    parser.add_argument("--quality", type=int, default=65)
+    parser.add_argument("--heartbeat-seconds", type=float, default=5.0)
+    parser.add_argument("--model-dir", type=Path, default=Path("models"))
+    parser.add_argument("--no-detect", action="store_true")
+    parser.add_argument("--once", action="store_true")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    live_dir = args.live_dir.expanduser().resolve()
+    frame_path = (
+        args.frame_path.expanduser().resolve()
+        if args.frame_path is not None
+        else default_frame_path(live_dir)
+    )
+    raw_frame_path = frame_path.with_name("scarecrow_raw.jpg")
+    telemetry_path = live_dir / "telemetry.json"
+    detections_path = live_dir / "camera" / "detections.json"
+    reader = UsbCameraReader(
+        args.device,
+        args.width,
+        args.height,
+        max(1, args.fps),
+        args.quality,
+    )
+    detector = (
+        None
+        if args.no_detect
+        else RealtimeDetector(args.model_dir.expanduser().resolve())
+    )
+    min_write_period = 1.0 / max(1, args.fps)
+
+    last_write = 0.0
+    last_detection_write = 0.0
+    last_heartbeat = 0.0
+    last_online: bool | None = None
+    detector_state = (
+        "disabled"
+        if detector is None
+        else f"ready ({detector.status_message})"
+        if detector.ready
+        else f"standby ({detector.status_message})"
+    )
+    print(
+        f"Smart Scarecrow USB camera daemon started: device={args.device} fps={args.fps} detector={detector_state} -> {frame_path}",
+        flush=True,
+    )
+    try:
+        while True:
+            frame = reader.read_jpeg()
+            online = frame is not None
+            now_mono = time.monotonic()
+            if online and frame is not None and (now_mono - last_write) >= min_write_period:
+                atomic_write_bytes(raw_frame_path, frame, mode=0o644)
+                output_frame = frame
+                if detector is not None:
+                    output_frame, summary = detector.process_jpeg(
+                        frame,
+                        quality=args.quality,
+                    )
+                    if (now_mono - last_detection_write) >= 0.5:
+                        atomic_write_json(detections_path, summary, mode=0o644)
+                        last_detection_write = now_mono
+                atomic_write_bytes(frame_path, output_frame, mode=0o644)
+                last_write = now_mono
+
+            if online != last_online or (now_mono - last_heartbeat) >= args.heartbeat_seconds:
+                update_camera_telemetry(
+                    telemetry_path,
+                    camera_online=online,
+                    device=args.device,
+                )
+                if online != last_online:
+                    state = "ONLINE" if online else "OFFLINE"
+                    print(f"USB camera status: {state} ({args.device})", flush=True)
+                last_online = online
+                last_heartbeat = now_mono
+
+            if args.once:
+                return 0 if online else 2
+
+            if not online:
+                time.sleep(2.0)
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        reader.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

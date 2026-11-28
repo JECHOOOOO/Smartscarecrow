@@ -1,0 +1,16 @@
+[Unit]
+Description=Smart Scarecrow realtime USB webcam capture
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rpi
+WorkingDirectory=/home/rpi/smart-scarecrow-phase1
+ExecStart=/home/rpi/smart-scarecrow-phase1/.venv/bin/python -u /home/rpi/smart-scarecrow-phase1/camera_capture.py --device /dev/video0 --live-dir /home/rpi/smart-scarecrow-phase1/live --frame-path /dev/shm/scarecrow_live.jpg --fps 15
+Restart=always
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

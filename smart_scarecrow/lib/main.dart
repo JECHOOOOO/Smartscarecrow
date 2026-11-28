@@ -1,0 +1,125 @@
+import 'package:flutter/material.dart';
+
+import 'screens/compact_monitoring_screen.dart';
+import 'services/live_analysis_service.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  liveAnalysisService.start();
+  runApp(const SmartScarecrowApp());
+}
+
+class SmartScarecrowApp extends StatelessWidget {
+  const SmartScarecrowApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    const green = Color(0xFF147D61);
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: 'Smart Scarecrow',
+      theme: ThemeData(
+        useMaterial3: true,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: green,
+          primary: green,
+          surface: const Color(0xFFF7F9F5),
+        ),
+        scaffoldBackgroundColor: const Color(0xFFEAF7F0),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+            shape: const StadiumBorder(),
+          ),
+        ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: OutlinedButton.styleFrom(
+            shape: const StadiumBorder(),
+            side: const BorderSide(color: Color(0xFFC4E6D9)),
+          ),
+        ),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: Colors.white,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(18),
+            borderSide: const BorderSide(color: Color(0xFFD0E7DE)),
+          ),
+        ),
+        cardTheme: const CardThemeData(
+          elevation: 2,
+          shadowColor: Color(0x18216B53),
+          color: Colors.white,
+          margin: EdgeInsets.zero,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(Radius.circular(22)),
+            side: BorderSide(color: Color(0xFFE8ECE6)),
+          ),
+        ),
+        navigationBarTheme: const NavigationBarThemeData(
+          height: 72,
+          backgroundColor: Colors.white,
+          indicatorColor: Color(0xFFD1F0E4),
+          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        ),
+      ),
+      home: const MainNavigation(),
+    );
+  }
+}
+
+class MainNavigation extends StatefulWidget {
+  const MainNavigation({super.key});
+
+  @override
+  State<MainNavigation> createState() => _MainNavigationState();
+}
+
+class _MainNavigationState extends State<MainNavigation> {
+  int currentIndex = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final screens = [
+      for (var index = 0; index < 4; index++)
+        CompactMonitoringScreen(tab: index),
+    ];
+
+    return Scaffold(
+      body: IndexedStack(index: currentIndex, children: screens),
+      bottomNavigationBar: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(26),
+          child: NavigationBar(
+            selectedIndex: currentIndex,
+            onDestinationSelected: (index) =>
+                setState(() => currentIndex = index),
+            destinations: const [
+              NavigationDestination(
+                icon: Icon(Icons.space_dashboard_outlined),
+                selectedIcon: Icon(Icons.space_dashboard_rounded),
+                label: 'Dashboard',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.notifications_none_rounded),
+                selectedIcon: Icon(Icons.notifications_rounded),
+                label: 'Alerts',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.health_and_safety_outlined),
+                selectedIcon: Icon(Icons.health_and_safety),
+                label: 'Treatment',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.history_outlined),
+                selectedIcon: Icon(Icons.history_rounded),
+                label: 'History',
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

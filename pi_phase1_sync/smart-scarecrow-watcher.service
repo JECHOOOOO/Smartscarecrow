@@ -1,0 +1,16 @@
+[Unit]
+Description=Smart Scarecrow automatic image analysis watcher
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rpi
+WorkingDirectory=/home/rpi/smart-scarecrow-phase1
+ExecStart=/home/rpi/smart-scarecrow-phase1/.venv/bin/python /home/rpi/smart-scarecrow-phase1/watch_images.py --directory /home/rpi/smart-scarecrow-phase1/test_images --interval 2 --daily-limit 200
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

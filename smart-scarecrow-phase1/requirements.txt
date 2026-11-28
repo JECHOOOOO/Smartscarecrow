@@ -1,0 +1,5 @@
+google-genai==2.23.0
+firebase-admin==7.5.0
+Pillow==12.3.0
+python-dotenv==1.2.3
+pytest==9.1.1
