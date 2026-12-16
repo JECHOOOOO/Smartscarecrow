@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import threading
 import time
 from typing import Any
 
@@ -221,22 +222,35 @@ class UsbCameraReader:
         self._cap = cap
         return True
 
+    def read_bgr(self) -> Any | None:
+        if self._cv2 is None:
+            return None
+        if not self._ensure_open():
+            return None
+        ok, frame = self._cap.read()
+        if not ok or frame is None:
+            self.close()
+            return None
+        return frame
+
+    def encode_bgr(self, frame: Any) -> bytes | None:
+        if self._cv2 is None:
+            return None
+        encoded_ok, buffer = self._cv2.imencode(
+            ".jpg",
+            frame,
+            [int(self._cv2.IMWRITE_JPEG_QUALITY), self.quality],
+        )
+        if not encoded_ok:
+            return None
+        return buffer.tobytes()
+
     def read_jpeg(self) -> bytes | None:
         if self._cv2 is not None:
-            if not self._ensure_open():
+            frame = self.read_bgr()
+            if frame is None:
                 return None
-            ok, frame = self._cap.read()
-            if not ok or frame is None:
-                self.close()
-                return None
-            encoded_ok, buffer = self._cv2.imencode(
-                ".jpg",
-                frame,
-                [int(self._cv2.IMWRITE_JPEG_QUALITY), self.quality],
-            )
-            if not encoded_ok:
-                return None
-            return buffer.tobytes()
+            return self.encode_bgr(frame)
         return self._ffmpeg.read_jpeg()
 
     def close(self) -> None:
@@ -293,13 +307,14 @@ def main(argv: list[str] | None = None) -> int:
     min_write_period = 1.0 / max(1, args.fps)
 
     last_write = 0.0
+    last_raw_write = 0.0
     last_detection_write = 0.0
     last_heartbeat = 0.0
     last_online: bool | None = None
     detector_state = (
         "disabled"
         if detector is None
-        else f"ready ({detector.status_message})"
+        else f"ready ({detector.status_message}, async ~3 Hz)"
         if detector.ready
         else f"standby ({detector.status_message})"
     )
@@ -307,24 +322,85 @@ def main(argv: list[str] | None = None) -> int:
         f"Smart Scarecrow USB camera daemon started: device={args.device} fps={args.fps} detector={detector_state} -> {frame_path}",
         flush=True,
     )
+
+    shared_lock = threading.Lock()
+    stop_event = threading.Event()
+    latest_bgr: dict[str, Any] = {"frame": None}
+    cached_boxes: list[tuple[str, str, int, int, int, int, int]] = []
+    worker_thread: threading.Thread | None = None
+
+    if detector is not None and detector.ready and reader._cv2 is not None and not args.once:
+        def _detector_worker() -> None:
+            while not stop_event.is_set():
+                with shared_lock:
+                    frame_ref = latest_bgr["frame"]
+                if frame_ref is None:
+                    stop_event.wait(0.05)
+                    continue
+                try:
+                    frame_copy = frame_ref.copy()
+                    boxes, summary = detector.detect_frame(frame_copy)
+                    with shared_lock:
+                        cached_boxes[:] = boxes
+                    atomic_write_json(detections_path, summary, mode=0o644)
+                except Exception:
+                    pass
+                stop_event.wait(0.35)
+
+        worker_thread = threading.Thread(
+            target=_detector_worker,
+            name="scarecrow-detector",
+            daemon=True,
+        )
+        worker_thread.start()
+
     try:
         while True:
-            frame = reader.read_jpeg()
-            online = frame is not None
             now_mono = time.monotonic()
-            if online and frame is not None and (now_mono - last_write) >= min_write_period:
-                atomic_write_bytes(raw_frame_path, frame, mode=0o644)
-                output_frame = frame
-                if detector is not None:
-                    output_frame, summary = detector.process_jpeg(
-                        frame,
-                        quality=args.quality,
-                    )
-                    if (now_mono - last_detection_write) >= 0.5:
-                        atomic_write_json(detections_path, summary, mode=0o644)
-                        last_detection_write = now_mono
-                atomic_write_bytes(frame_path, output_frame, mode=0o644)
-                last_write = now_mono
+            if reader._cv2 is not None:
+                bgr = reader.read_bgr()
+                online = bgr is not None
+                if online and bgr is not None:
+                    with shared_lock:
+                        latest_bgr["frame"] = bgr
+                    if (now_mono - last_write) >= min_write_period:
+                        if (now_mono - last_raw_write) >= 0.5 or args.once:
+                            raw_bytes = reader.encode_bgr(bgr)
+                            if raw_bytes is not None:
+                                atomic_write_bytes(raw_frame_path, raw_bytes, mode=0o644)
+                                last_raw_write = now_mono
+                        if detector is not None and detector.ready:
+                            if args.once:
+                                boxes_snapshot, summary = detector.detect_frame(bgr)
+                                atomic_write_json(detections_path, summary, mode=0o644)
+                            else:
+                                with shared_lock:
+                                    boxes_snapshot = list(cached_boxes)
+                            annotated = detector.annotate_frame(bgr, boxes_snapshot)
+                            output_frame = reader.encode_bgr(annotated)
+                        else:
+                            output_frame = reader.encode_bgr(bgr)
+                        if output_frame is not None:
+                            atomic_write_bytes(frame_path, output_frame, mode=0o644)
+                            last_write = now_mono
+            else:
+                frame = reader.read_jpeg()
+                online = frame is not None
+                if online and frame is not None and (now_mono - last_write) >= min_write_period:
+                    if (now_mono - last_raw_write) >= 0.5 or args.once:
+                        atomic_write_bytes(raw_frame_path, frame, mode=0o644)
+                        last_raw_write = now_mono
+                    output_frame = frame
+                    if detector is not None:
+                        output_frame, summary = detector.process_jpeg(
+                            frame,
+                            quality=args.quality,
+                        )
+                        if (now_mono - last_detection_write) >= 0.5 or args.once:
+                            atomic_write_json(detections_path, summary, mode=0o644)
+                            last_detection_write = now_mono
+                    atomic_write_bytes(frame_path, output_frame, mode=0o644)
+                    last_write = now_mono
 
             if online != last_online or (now_mono - last_heartbeat) >= args.heartbeat_seconds:
                 update_camera_telemetry(
@@ -346,6 +422,9 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         return 0
     finally:
+        stop_event.set()
+        if worker_thread is not None:
+            worker_thread.join(timeout=2.0)
         reader.close()
 
 

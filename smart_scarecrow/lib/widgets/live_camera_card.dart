@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../screens/live_camera_fullscreen.dart';
 import '../services/live_analysis_service.dart';
 import 'mjpeg_stream_view_stub.dart'
     if (dart.library.js_interop) 'mjpeg_stream_view_web.dart';
@@ -24,6 +25,7 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
   bool _capturing = false;
   bool _frameError = false;
   bool _cloudBoostActive = false;
+  bool _autoBoostSent = false;
   Map<String, dynamic> _detections = {};
 
   void _syncTimer() {
@@ -99,16 +101,26 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
     });
   }
 
+  void _maybeAutoBoostCloudLive() {
+    if (_autoBoostSent) return;
+    if (!liveAnalysisService.isConnected && liveAnalysisService.isCloudPiOnline) {
+      _autoBoostSent = true;
+      unawaited(liveAnalysisService.requestCloudLiveBoost().catchError((_) {}));
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     liveAnalysisService.addListener(_onServiceUpdate);
     _syncTimer();
+    _maybeAutoBoostCloudLive();
   }
 
   void _onServiceUpdate() {
     if (!mounted) return;
     _syncTimer();
+    _maybeAutoBoostCloudLive();
     setState(() {
       if (!liveAnalysisService.isConnected &&
           liveAnalysisService.liveDetections.isNotEmpty) {
@@ -352,7 +364,7 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
         ? 'PAUSED'
         : lanConnected
         ? (cameraOnline || !_frameError ? 'LIVE LAN' : 'CAMERA OFFLINE')
-        : (_cloudBoostActive ? 'CLOUD 5s' : 'CLOUD LIVE');
+        : (_cloudBoostActive ? 'CLOUD 2.5s' : 'CLOUD LIVE');
     final badgeColor = !effectiveConnected || (lanConnected && !cameraOnline && _frameError)
         ? Colors.blueGrey
         : _paused
@@ -414,7 +426,41 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
               borderRadius: BorderRadius.circular(16),
               child: AspectRatio(
                 aspectRatio: 16 / 9,
-                child: _buildViewport(service),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    _buildViewport(service),
+                    Positioned(
+                      right: 10,
+                      bottom: 10,
+                      child: Material(
+                        color: Colors.black.withValues(alpha: 0.60),
+                        shape: const CircleBorder(),
+                        child: IconButton(
+                          key: const Key('camera-maximize-button'),
+                          tooltip: 'Maximize live view',
+                          onPressed: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => LiveCameraFullscreenPage(
+                                  initialDetections: _detections.isNotEmpty
+                                      ? _detections
+                                      : service.liveDetections,
+                                  initialCloudBoostActive: _cloudBoostActive,
+                                ),
+                              ),
+                            );
+                          },
+                          icon: const Icon(
+                            Icons.fullscreen_rounded,
+                            color: Colors.white,
+                            size: 22,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
             _buildDetectionBar(effectiveConnected),
@@ -452,7 +498,9 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
                           : Icons.cloud_sync_rounded,
                     ),
                     label: Text(
-                      _cloudBoostActive ? 'Stop 5s Live' : 'Cloud Live (5s)',
+                      _cloudBoostActive
+                          ? 'Stop Cloud Live'
+                          : 'Cloud Live (2.5s)',
                     ),
                   )
                 else
@@ -482,7 +530,7 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
             Text(
               lanConnected
                   ? 'Realtime AI detection runs locally on the Pi (zero Gemini quota). Press Capture & Analyze for rice-field health scan.'
-                  : 'Connected via Cloud Firestore (no tunnel needed). Tap Cloud Live (5s) for faster remote snapshots.',
+                  : 'Connected via Cloud Firestore (no tunnel needed). Tap Cloud Live (2.5s) or Maximize for faster remote viewing.',
               style: const TextStyle(fontSize: 12, color: Colors.blueGrey),
             ),
           ],

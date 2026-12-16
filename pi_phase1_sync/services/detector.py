@@ -169,29 +169,18 @@ class RealtimeDetector:
             self.ready = False
             self.status_message = f"Detector load failed: {type(exc).__name__}"
 
-    def process_jpeg(
+    def detect_frame(
         self,
-        jpeg_bytes: bytes,
-        *,
-        quality: int = 65,
-    ) -> tuple[bytes, dict[str, Any]]:
+        frame: Any,
+    ) -> tuple[list[tuple[str, str, int, int, int, int, int]], dict[str, Any]]:
+        """Run MobileNet-SSD inference on a BGR frame and return (clean_boxes, summary)."""
         if not self.ready or self._cv2 is None or self._np is None or self._net is None:
             summary = summarize_detections(
                 [],
                 detector_ready=False,
                 status_message=self.status_message,
             )
-            return jpeg_bytes, summary
-
-        arr = self._np.frombuffer(jpeg_bytes, dtype=self._np.uint8)
-        frame = self._cv2.imdecode(arr, self._cv2.IMREAD_COLOR)
-        if frame is None:
-            summary = summarize_detections(
-                [],
-                detector_ready=True,
-                status_message="Frame decode skipped",
-            )
-            return jpeg_bytes, summary
+            return [], summary
 
         h, w = frame.shape[:2]
         scale = min(300.0 / w, 300.0 / h)
@@ -280,19 +269,30 @@ class RealtimeDetector:
             detector_ready=True,
             status_message=self.status_message,
         )
+        return clean_boxes, summary
 
-        for category, raw_label, pct, x1, y1, x2, y2 in clean_boxes:
+    def annotate_frame(
+        self,
+        frame: Any,
+        clean_boxes: list[tuple[str, str, int, int, int, int, int]],
+    ) -> Any:
+        """Draw cached detection boxes or FIELD banner onto a copy of a BGR frame (<1ms)."""
+        if self._cv2 is None:
+            return frame
+
+        annotated = frame.copy()
+        for category, _raw_label, pct, x1, y1, x2, y2 in clean_boxes:
             color = CATEGORY_COLORS_BGR.get(category, (0, 200, 0))
-            self._cv2.rectangle(frame, (x1, y1), (x2, y2), color, 1)
+            self._cv2.rectangle(annotated, (x1, y1), (x2, y2), color, 1)
             corner = max(10, min(20, (x2 - x1) // 5, (y2 - y1) // 5))
-            self._cv2.line(frame, (x1, y1), (x1 + corner, y1), color, 3)
-            self._cv2.line(frame, (x1, y1), (x1, y1 + corner), color, 3)
-            self._cv2.line(frame, (x2, y1), (x2 - corner, y1), color, 3)
-            self._cv2.line(frame, (x2, y1), (x2, y1 + corner), color, 3)
-            self._cv2.line(frame, (x1, y2), (x1 + corner, y2), color, 3)
-            self._cv2.line(frame, (x1, y2), (x1, y2 - corner), color, 3)
-            self._cv2.line(frame, (x2, y2), (x2 - corner, y2), color, 3)
-            self._cv2.line(frame, (x2, y2), (x2, y2 - corner), color, 3)
+            self._cv2.line(annotated, (x1, y1), (x1 + corner, y1), color, 3)
+            self._cv2.line(annotated, (x1, y1), (x1, y1 + corner), color, 3)
+            self._cv2.line(annotated, (x2, y1), (x2 - corner, y1), color, 3)
+            self._cv2.line(annotated, (x2, y1), (x2, y1 + corner), color, 3)
+            self._cv2.line(annotated, (x1, y2), (x1 + corner, y2), color, 3)
+            self._cv2.line(annotated, (x1, y2), (x1, y2 - corner), color, 3)
+            self._cv2.line(annotated, (x2, y2), (x2 - corner, y2), color, 3)
+            self._cv2.line(annotated, (x2, y2), (x2, y2 - corner), color, 3)
 
             text = f"{category} {pct}%"
             (tw, th), _ = self._cv2.getTextSize(
@@ -300,14 +300,14 @@ class RealtimeDetector:
             )
             label_y = max(th + 8, y1)
             self._cv2.rectangle(
-                frame,
+                annotated,
                 (x1, label_y - th - 8),
                 (x1 + tw + 10, label_y),
                 color,
                 -1,
             )
             self._cv2.putText(
-                frame,
+                annotated,
                 text,
                 (x1 + 5, label_y - 4),
                 self._cv2.FONT_HERSHEY_SIMPLEX,
@@ -323,9 +323,9 @@ class RealtimeDetector:
             (tw, th), _ = self._cv2.getTextSize(
                 banner, self._cv2.FONT_HERSHEY_SIMPLEX, 0.50, 1
             )
-            self._cv2.rectangle(frame, (10, 10), (10 + tw + 14, 10 + th + 12), color, -1)
+            self._cv2.rectangle(annotated, (10, 10), (10 + tw + 14, 10 + th + 12), color, -1)
             self._cv2.putText(
-                frame,
+                annotated,
                 banner,
                 (17, 10 + th + 5),
                 self._cv2.FONT_HERSHEY_SIMPLEX,
@@ -335,9 +335,37 @@ class RealtimeDetector:
                 self._cv2.LINE_AA,
             )
 
+        return annotated
+
+    def process_jpeg(
+        self,
+        jpeg_bytes: bytes,
+        *,
+        quality: int = 65,
+    ) -> tuple[bytes, dict[str, Any]]:
+        if not self.ready or self._cv2 is None or self._np is None or self._net is None:
+            summary = summarize_detections(
+                [],
+                detector_ready=False,
+                status_message=self.status_message,
+            )
+            return jpeg_bytes, summary
+
+        arr = self._np.frombuffer(jpeg_bytes, dtype=self._np.uint8)
+        frame = self._cv2.imdecode(arr, self._cv2.IMREAD_COLOR)
+        if frame is None:
+            summary = summarize_detections(
+                [],
+                detector_ready=True,
+                status_message="Frame decode skipped",
+            )
+            return jpeg_bytes, summary
+
+        clean_boxes, summary = self.detect_frame(frame)
+        annotated = self.annotate_frame(frame, clean_boxes)
         ok, encoded = self._cv2.imencode(
             ".jpg",
-            frame,
+            annotated,
             [int(self._cv2.IMWRITE_JPEG_QUALITY), quality],
         )
         return (encoded.tobytes() if ok else jpeg_bytes), summary

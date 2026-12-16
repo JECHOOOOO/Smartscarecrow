@@ -10,11 +10,13 @@ int _nextViewId = 0;
 Widget? buildWebMjpegView({
   required String streamUrl,
   required VoidCallback onError,
+  String objectFit = 'cover',
 }) {
   return _WebMjpegView(
-    key: ValueKey(streamUrl),
+    key: ValueKey('$streamUrl|$objectFit'),
     streamUrl: streamUrl,
     onError: onError,
+    objectFit: objectFit,
   );
 }
 
@@ -22,11 +24,13 @@ class _WebMjpegView extends StatefulWidget {
   const _WebMjpegView({
     required this.streamUrl,
     required this.onError,
+    this.objectFit = 'cover',
     super.key,
   });
 
   final String streamUrl;
   final VoidCallback onError;
+  final String objectFit;
 
   @override
   State<_WebMjpegView> createState() => _WebMjpegViewState();
@@ -46,7 +50,7 @@ class _WebMjpegViewState extends State<_WebMjpegView> {
         ..alt = 'Live USB camera feed'
         ..style.width = '100%'
         ..style.height = '100%'
-        ..style.objectFit = 'cover'
+        ..style.objectFit = widget.objectFit
         ..style.display = 'block';
       img.onerror = ((web.Event _) {
         widget.onError();

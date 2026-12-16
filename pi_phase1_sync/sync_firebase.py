@@ -125,7 +125,7 @@ def main():
                 should_force = force_state_push
                 force_state_push = False
 
-            interval = 5.0 if is_live_window else 60.0
+            interval = 2.5 if is_live_window else 60.0
             if should_force or (now - last_state_push) >= interval:
                 try:
                     publish_device_state(
