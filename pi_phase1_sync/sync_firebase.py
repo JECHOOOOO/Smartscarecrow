@@ -1,12 +1,18 @@
-"""Persistent, credential-safe Firestore report synchronization."""
+"""Persistent, credential-safe Firestore report sync, device state, and command listener."""
 import argparse
 from datetime import datetime
 from pathlib import Path
+import threading
 import time
 
 from config import Settings
+from services.cloud_sync import (
+    atomic_json,
+    process_device_command,
+    publish_device_state,
+    sync_pending,
+)
 from services.firebase_service import FirebaseService
-from services.cloud_sync import atomic_json, sync_pending
 
 ROOT = Path(__file__).resolve().parent
 
@@ -17,26 +23,124 @@ def main():
     args = parser.parse_args()
     settings = Settings.from_env(require_gemini=False, require_firebase=True)
     service = FirebaseService.from_settings(settings)
-    while True:
+
+    if args.once:
         try:
             status = sync_pending(ROOT, service.database)
+            publish_device_state(
+                ROOT,
+                service.database,
+                device_id=settings.device_id,
+                include_frame=True,
+            )
             for analysis_id in status['saved_ids']:
                 print(f'Firestore saved and verified: {analysis_id}', flush=True)
-            if args.once:
-                print(f"Project: {status['project_id']} | saved records: {status['synced_records']}", flush=True)
-                return 0
+            print(
+                f"Project: {status['project_id']} | saved records: {status['synced_records']}",
+                flush=True,
+            )
+            return 0
         except Exception as exc:
-            # Never log raw authentication exceptions or credential contents.
-            atomic_json(ROOT / 'live/firebase_status.json', {
-                'connected': False,
-                'project_id': settings.firebase_project_id,
-                'checked_at': datetime.now().astimezone().isoformat(),
-                'error_category': type(exc).__name__,
-            }, mode=0o644)
+            atomic_json(
+                ROOT / 'live/firebase_status.json',
+                {
+                    'connected': False,
+                    'project_id': settings.firebase_project_id,
+                    'checked_at': datetime.now().astimezone().isoformat(),
+                    'error_category': type(exc).__name__,
+                },
+                mode=0o644,
+            )
             print(f'Firestore sync failed: {type(exc).__name__}; queue retained.', flush=True)
-            if args.once:
-                return 2
-        time.sleep(30)
+            return 2
+
+    state_lock = threading.Lock()
+    live_until = 0.0
+    force_state_push = True
+
+    def on_command_snapshot(col_snapshot, changes, _read_time):
+        nonlocal live_until, force_state_push
+        for change in changes:
+            if change.type.name not in ('ADDED', 'MODIFIED'):
+                continue
+            doc = change.document
+            data = doc.to_dict() or {}
+            if data.get('status') != 'pending':
+                continue
+            if data.get('device_id') != settings.device_id:
+                continue
+            try:
+                ok, msg, extend_live = process_device_command(
+                    ROOT,
+                    service.database,
+                    doc.id,
+                    data,
+                )
+                print(f'Command {doc.id} ({data.get("type")}): ok={ok} - {msg}', flush=True)
+                with state_lock:
+                    if extend_live:
+                        live_until = max(live_until, time.monotonic() + 60.0)
+                    force_state_push = True
+            except Exception as exc:
+                print(f'Command {doc.id} handling error: {type(exc).__name__}', flush=True)
+
+    command_query = (
+        service.database.collection('device_commands')
+        .where('device_id', '==', settings.device_id)
+        .where('status', '==', 'pending')
+    )
+    watch = command_query.on_snapshot(on_command_snapshot)
+
+    last_report_sync = 0.0
+    last_state_push = 0.0
+    print(f'Firestore sync & command listener started for {settings.device_id}', flush=True)
+
+    try:
+        while True:
+            now = time.monotonic()
+            if (now - last_report_sync) >= 30.0:
+                try:
+                    status = sync_pending(ROOT, service.database)
+                    for analysis_id in status['saved_ids']:
+                        print(f'Firestore saved and verified: {analysis_id}', flush=True)
+                except Exception as exc:
+                    atomic_json(
+                        ROOT / 'live/firebase_status.json',
+                        {
+                            'connected': False,
+                            'project_id': settings.firebase_project_id,
+                            'checked_at': datetime.now().astimezone().isoformat(),
+                            'error_category': type(exc).__name__,
+                        },
+                        mode=0o644,
+                    )
+                    print(
+                        f'Firestore sync failed: {type(exc).__name__}; queue retained.',
+                        flush=True,
+                    )
+                last_report_sync = now
+
+            with state_lock:
+                is_live_window = now < live_until
+                should_force = force_state_push
+                force_state_push = False
+
+            interval = 5.0 if is_live_window else 60.0
+            if should_force or (now - last_state_push) >= interval:
+                try:
+                    publish_device_state(
+                        ROOT,
+                        service.database,
+                        device_id=settings.device_id,
+                        include_frame=True,
+                    )
+                except Exception as exc:
+                    print(f'Device state publish error: {type(exc).__name__}', flush=True)
+                last_state_push = now
+
+            time.sleep(1.0)
+    finally:
+        watch.unsubscribe()
 
 
 if __name__ == '__main__':

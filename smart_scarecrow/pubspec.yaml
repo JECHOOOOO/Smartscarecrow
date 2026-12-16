@@ -37,6 +37,8 @@ dependencies:
   firebase_core: ^4.13.0
   firebase_database: ^12.4.7
   http: ^1.6.0
+  cloud_firestore: ^6.10.2
+  firebase_auth: ^6.7.1
 
 dev_dependencies:
   flutter_test:

@@ -1,16 +1,23 @@
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
+import 'firebase_options.dart';
 import 'screens/compact_monitoring_screen.dart';
+import 'screens/login_screen.dart';
 import 'services/live_analysis_service.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   liveAnalysisService.start();
-  runApp(const SmartScarecrowApp());
+  runApp(const SmartScarecrowApp(requireAuth: true));
 }
 
 class SmartScarecrowApp extends StatelessWidget {
-  const SmartScarecrowApp({super.key});
+  const SmartScarecrowApp({this.requireAuth = false, super.key});
+
+  final bool requireAuth;
 
   @override
   Widget build(BuildContext context) {
@@ -63,7 +70,40 @@ class SmartScarecrowApp extends StatelessWidget {
           labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         ),
       ),
-      home: const MainNavigation(),
+      home: requireAuth ? const _AuthGate() : const MainNavigation(),
+    );
+  }
+}
+
+class _AuthGate extends StatelessWidget {
+  const _AuthGate();
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<User?>(
+      stream: FirebaseAuth.instance.authStateChanges(),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Scaffold(
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+        final user = snapshot.data;
+        if (user == null) {
+          if (liveAnalysisService.cloudModeActive) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              liveAnalysisService.stopCloudSync();
+            });
+          }
+          return const LoginScreen();
+        }
+        if (!liveAnalysisService.cloudModeActive) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            liveAnalysisService.startCloudSync();
+          });
+        }
+        return const MainNavigation();
+      },
     );
   }
 }

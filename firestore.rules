@@ -1,0 +1,200 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Firebase Project: scarecrowapi-9d4ad (Cloud Firestore Standard, (default))
+// Authentication: Firebase Email/Password (`sign_in_provider == 'password'`)
+// Backend Writer: Raspberry Pi via Firebase Admin SDK (bypasses client rules)
+//
+// Collection: rice_field_analyses
+// Document ID: {analysisId} (32-char lowercase hex ID)
+// Access: Read-only for Email/Password authenticated users; writes via Admin SDK only.
+// Fields (written by Raspberry Pi Admin SDK; no user PII):
+//   - analysis_id: string
+//   - device_id: string
+//   - zone: string
+//   - camera_angle: int
+//   - is_rice_field: bool
+//   - classification: string
+//   - confidence: number
+//   - reason: string
+//   - visible_evidence: list
+//   - local_image_path: string
+//   - firebase_image_path: string
+//   - image_download_url: string
+//   - image_storage: string
+//   - captured_at: timestamp or null
+//   - analyzed_at: timestamp
+//   - saved_at: timestamp
+//   - source: string
+//   - status: string
+//
+// Collection: device_state
+// Document ID: {deviceId} (e.g., 'raspberry-pi-scarecrow-01')
+// Access: Read-only for Email/Password authenticated users; writes via Admin SDK only.
+// Fields (written by Raspberry Pi Admin SDK; no user PII):
+//   - Telemetry and device connectivity/status fields
+//
+// Collection: device_commands
+// Document ID: {commandId}
+// Access:
+//   - read: Email/Password authenticated owner (`resource.data.requested_by == request.auth.uid`)
+//   - create: Email/Password authenticated user with strict schema validation
+//   - update, delete: Denied for clients (Raspberry Pi Admin SDK updates status/results)
+// Fields (on client create):
+//   - device_id: string (required, immutable, must equal 'raspberry-pi-scarecrow-01')
+//   - type: string (required, immutable, enum: ['capture_analyze', 'upload_analyze', 'cloud_stream_ping'])
+//   - status: string (required, must equal 'pending' on create)
+//   - requested_by: string (required, immutable, must equal request.auth.uid)
+//   - created_at: timestamp (required, immutable, must equal request.time / serverTimestamp)
+//   - image_base64: string (required iff type == 'upload_analyze', length 100..700000; forbidden otherwise)
+//   - filename: string (optional iff type == 'upload_analyze', length 0..120; forbidden otherwise)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the user signed in with Firebase Email/Password authentication
+    function isPasswordAuthenticated() {
+      return isAuthenticated() &&
+             request.auth.token.firebase.sign_in_provider == 'password';
+    }
+
+    // Check if the authenticated user owns the existing command document
+    function isCommandOwner() {
+      return isPasswordAuthenticated() &&
+             resource.data.requested_by == request.auth.uid;
+    }
+
+    // Verify requested_by matches the authenticated caller on create
+    function uidUnchanged() {
+      return request.resource.data.requested_by is string &&
+             request.resource.data.requested_by == request.auth.uid;
+    }
+
+    // Validate required fields exist
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Validate document contains only allowed fields
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Validate optional string length bounds when present
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             (data[field] is string &&
+              data[field].size() >= minLen &&
+              data[field].size() <= maxLen);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    // Strictly validate client-created device_commands documents.
+    // Never allows spray or actuator command types.
+    function isValidDeviceCommand(data) {
+      let baseFields = [
+        'device_id',
+        'type',
+        'status',
+        'requested_by',
+        'created_at'
+      ];
+      let uploadRequiredFields = [
+        'device_id',
+        'type',
+        'status',
+        'requested_by',
+        'created_at',
+        'image_base64'
+      ];
+      let uploadAllowedFields = [
+        'device_id',
+        'type',
+        'status',
+        'requested_by',
+        'created_at',
+        'image_base64',
+        'filename'
+      ];
+      let allowedTypes = [
+        'capture_analyze',
+        'upload_analyze',
+        'cloud_stream_ping'
+      ];
+
+      return hasRequiredFields(data, baseFields) &&
+             data.device_id is string &&
+             data.device_id == 'raspberry-pi-scarecrow-01' &&
+             data.type is string &&
+             data.type in allowedTypes &&
+             data.status is string &&
+             data.status == 'pending' &&
+             uidUnchanged() &&
+             data.created_at is timestamp &&
+             data.created_at == request.time &&
+             (
+               (
+                 data.type == 'upload_analyze' &&
+                 hasOnlyAllowedFields(data, uploadAllowedFields) &&
+                 hasRequiredFields(data, uploadRequiredFields) &&
+                 data.image_base64 is string &&
+                 data.image_base64.size() >= 100 &&
+                 data.image_base64.size() <= 700000 &&
+                 isValidOptionalString(data, 'filename', 0, 120)
+               ) ||
+               (
+                 data.type != 'upload_analyze' &&
+                 hasOnlyAllowedFields(data, baseFields) &&
+                 !('image_base64' in data) &&
+                 !('filename' in data)
+               )
+             );
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Rice field AI analyses (Admin SDK writes only; Email/Password clients read-only)
+    match /rice_field_analyses/{analysisId} {
+      allow read: if isPasswordAuthenticated();
+      allow write: if false;
+    }
+
+    // Device telemetry and state (Admin SDK writes only; Email/Password clients read-only)
+    match /device_state/{deviceId} {
+      allow read: if isPasswordAuthenticated();
+      allow write: if false;
+    }
+
+    // Client-to-Pi remote command queue (strictly non-actuator commands only)
+    match /device_commands/{commandId} {
+      allow read: if isCommandOwner();
+      allow create: if isPasswordAuthenticated() &&
+                       isValidDeviceCommand(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // Default deny-all for all other collections and subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

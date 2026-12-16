@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/connection_alert.dart';
 import '../models/crop_analysis.dart';
+import '../services/cloud_firestore_service.dart';
 import '../services/live_analysis_service.dart';
 import '../widgets/analysis_image.dart';
 import '../widgets/live_camera_card.dart';
@@ -137,9 +138,9 @@ class CompactMonitoringScreen extends StatelessWidget {
           service.telemetry['readings_at']?.toString() ?? '',
         );
         final fresh =
-            service.isConnected &&
+            service.isEffectivelyConnected &&
             timestamp != null &&
-            !timestamp.isAfter(now) &&
+            !timestamp.isAfter(now.add(const Duration(minutes: 1))) &&
             now.difference(timestamp) < const Duration(minutes: 5);
         String reading(String key, String unit) =>
             fresh && service.telemetry[key] is num
@@ -155,8 +156,12 @@ class CompactMonitoringScreen extends StatelessWidget {
                   Row(
                     children: [
                       Icon(
-                        service.isConnected ? Icons.wifi : Icons.wifi_off,
-                        color: service.isConnected
+                        service.isEffectivelyConnected
+                            ? (service.isConnected
+                                  ? Icons.wifi
+                                  : Icons.cloud_done_rounded)
+                            : Icons.wifi_off,
+                        color: service.isEffectivelyConnected
                             ? Colors.green.shade700
                             : Colors.blueGrey,
                       ),
@@ -165,7 +170,10 @@ class CompactMonitoringScreen extends StatelessWidget {
                         child: Text(
                           service.isConnected
                               ? 'Raspberry Pi online'
-                              : service.hasCheckedConnection
+                              : service.isCloudPiOnline
+                              ? 'Raspberry Pi online • Cloud'
+                              : (service.hasCheckedConnection ||
+                                    service.cloudModeActive)
                               ? 'Raspberry Pi offline'
                               : 'Checking Raspberry Pi…',
                           style: const TextStyle(
@@ -292,7 +300,7 @@ class CompactMonitoringScreen extends StatelessWidget {
                         color: Colors.blueGrey,
                       ),
                     ),
-                    if (!service.isConnected)
+                    if (!service.isEffectivelyConnected)
                       const Text(
                         'Last received result • Pi is offline',
                         style: TextStyle(color: Colors.red),
@@ -302,7 +310,9 @@ class CompactMonitoringScreen extends StatelessWidget {
                       spacing: 10,
                       runSpacing: 8,
                       children: [
-                        UploadAnalysisButton(connected: service.isConnected),
+                        UploadAnalysisButton(
+                          connected: service.isEffectivelyConnected,
+                        ),
                         OutlinedButton.icon(
                           onPressed: () => details(
                             context,
@@ -327,7 +337,9 @@ class CompactMonitoringScreen extends StatelessWidget {
                   ] else ...[
                     const Text('Waiting for a validated Raspberry Pi report.'),
                     const SizedBox(height: 12),
-                    UploadAnalysisButton(connected: service.isConnected),
+                    UploadAnalysisButton(
+                      connected: service.isEffectivelyConnected,
+                    ),
                   ],
                 ],
               ),
@@ -443,6 +455,15 @@ class CompactMonitoringScreen extends StatelessWidget {
               icon: const Icon(Icons.refresh),
               tooltip: 'Refresh status • no Gemini request',
             ),
+            if (service.cloudModeActive)
+              IconButton(
+                onPressed: () async {
+                  service.stopCloudSync();
+                  await cloudFirestoreService.signOut();
+                },
+                icon: const Icon(Icons.logout_rounded),
+                tooltip: 'Sign out',
+              ),
           ],
           body: ListView(
             padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),

@@ -17,14 +17,17 @@ class LiveCameraCard extends StatefulWidget {
 class _LiveCameraCardState extends State<LiveCameraCard> {
   Timer? _timer;
   Timer? _detectionTimer;
+  Timer? _cloudBoostTimer;
+  DateTime? _cloudBoostEndsAt;
   int _tick = DateTime.now().millisecondsSinceEpoch;
   bool _paused = false;
   bool _capturing = false;
   bool _frameError = false;
+  bool _cloudBoostActive = false;
   Map<String, dynamic> _detections = {};
 
   void _syncTimer() {
-    // On Web, the native MJPEG <img> streams continuously with zero polling timer.
+    // On Web LAN mode, native MJPEG <img> streams continuously with zero polling timer.
     final shouldPoll = !kIsWeb && liveAnalysisService.isConnected && !_paused;
     if (shouldPoll && _timer == null) {
       _timer = Timer.periodic(const Duration(milliseconds: 150), (_) {
@@ -57,6 +60,45 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
     setState(() => _detections = result);
   }
 
+  Future<void> _toggleCloudBoost() async {
+    if (_cloudBoostActive) {
+      _cloudBoostTimer?.cancel();
+      _cloudBoostTimer = null;
+      setState(() {
+        _cloudBoostActive = false;
+        _cloudBoostEndsAt = null;
+      });
+      return;
+    }
+    setState(() {
+      _cloudBoostActive = true;
+      _cloudBoostEndsAt = DateTime.now().add(const Duration(minutes: 5));
+    });
+    try {
+      await liveAnalysisService.requestCloudLiveBoost();
+    } catch (_) {}
+    _cloudBoostTimer?.cancel();
+    _cloudBoostTimer = Timer.periodic(const Duration(seconds: 45), (_) async {
+      if (!mounted ||
+          !_cloudBoostActive ||
+          _cloudBoostEndsAt == null ||
+          DateTime.now().isAfter(_cloudBoostEndsAt!)) {
+        _cloudBoostTimer?.cancel();
+        _cloudBoostTimer = null;
+        if (mounted) {
+          setState(() {
+            _cloudBoostActive = false;
+            _cloudBoostEndsAt = null;
+          });
+        }
+        return;
+      }
+      try {
+        await liveAnalysisService.requestCloudLiveBoost();
+      } catch (_) {}
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -68,6 +110,10 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
     if (!mounted) return;
     _syncTimer();
     setState(() {
+      if (!liveAnalysisService.isConnected &&
+          liveAnalysisService.liveDetections.isNotEmpty) {
+        _detections = liveAnalysisService.liveDetections;
+      }
       if (liveAnalysisService.isConnected &&
           liveAnalysisService.isCameraOnline &&
           _frameError) {
@@ -82,6 +128,7 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
     liveAnalysisService.removeListener(_onServiceUpdate);
     _timer?.cancel();
     _detectionTimer?.cancel();
+    _cloudBoostTimer?.cancel();
     super.dispose();
   }
 
@@ -106,8 +153,10 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
     }
   }
 
-  Widget _buildViewport(LiveAnalysisService service, bool connected) {
-    if (!connected) {
+  Widget _buildViewport(LiveAnalysisService service) {
+    final lanConnected = service.isConnected;
+    final cloudOnline = service.isCloudPiOnline;
+    if (!lanConnected && !cloudOnline) {
       return const _CameraOfflineView(
         message: 'Waiting for Raspberry Pi connection…',
       );
@@ -116,6 +165,20 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
       return const _CameraOfflineView(
         icon: Icons.pause_circle_outline_rounded,
         message: 'Live preview paused. Press Resume to continue streaming.',
+      );
+    }
+    if (!lanConnected && cloudOnline) {
+      final cloudFrame = service.cloudLiveFrameBytes;
+      if (cloudFrame != null && cloudFrame.isNotEmpty) {
+        return Image.memory(
+          cloudFrame,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+        );
+      }
+      return const _CameraOfflineView(
+        message:
+            'Pi is online via Cloud Firestore. Waiting for next camera snapshot…',
       );
     }
     if (_frameError) {
@@ -149,9 +212,12 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
     );
   }
 
-  Widget _buildDetectionBar(bool connected) {
-    if (!connected) return const SizedBox.shrink();
-    if (_detections.isEmpty) {
+  Widget _buildDetectionBar(bool effectiveConnected) {
+    if (!effectiveConnected) return const SizedBox.shrink();
+    final activeDetections = _detections.isNotEmpty
+        ? _detections
+        : liveAnalysisService.liveDetections;
+    if (activeDetections.isEmpty) {
       return const Padding(
         padding: EdgeInsets.only(top: 10),
         child: Text(
@@ -160,10 +226,11 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
         ),
       );
     }
-    final ready = _detections['detector_ready'] == true;
+    final ready = activeDetections['detector_ready'] == true;
     if (!ready) {
       final msg =
-          _detections['status_message']?.toString() ?? 'Detector not ready';
+          activeDetections['status_message']?.toString() ??
+          'Detector not ready';
       return Padding(
         padding: const EdgeInsets.only(top: 10),
         child: Text(
@@ -172,10 +239,10 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
         ),
       );
     }
-    final topLabel = _detections['top_label']?.toString() ?? 'FIELD';
-    final topConf = _detections['top_confidence'] ?? 0;
-    final scores = _detections['scores'] is Map
-        ? Map<String, dynamic>.from(_detections['scores'] as Map)
+    final topLabel = activeDetections['top_label']?.toString() ?? 'FIELD';
+    final topConf = activeDetections['top_confidence'] ?? 0;
+    final scores = activeDetections['scores'] is Map
+        ? Map<String, dynamic>.from(activeDetections['scores'] as Map)
         : <String, dynamic>{};
 
     final (topColor, topIcon) = switch (topLabel) {
@@ -274,20 +341,25 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
   @override
   Widget build(BuildContext context) {
     final service = liveAnalysisService;
-    final connected = service.isConnected;
+    final lanConnected = service.isConnected;
+    final cloudOnline = service.isCloudPiOnline;
+    final effectiveConnected = service.isEffectivelyConnected;
     final cameraOnline = service.isCameraOnline;
-    final badgeText = !connected
+
+    final badgeText = !effectiveConnected
         ? 'PI OFFLINE'
         : _paused
         ? 'PAUSED'
-        : cameraOnline || !_frameError
-        ? 'LIVE'
-        : 'CAMERA OFFLINE';
-    final badgeColor = !connected || (!cameraOnline && _frameError)
+        : lanConnected
+        ? (cameraOnline || !_frameError ? 'LIVE LAN' : 'CAMERA OFFLINE')
+        : (_cloudBoostActive ? 'CLOUD 5s' : 'CLOUD LIVE');
+    final badgeColor = !effectiveConnected || (lanConnected && !cameraOnline && _frameError)
         ? Colors.blueGrey
         : _paused
         ? Colors.amber.shade800
-        : Colors.red.shade700;
+        : lanConnected
+        ? Colors.red.shade700
+        : const Color(0xFF147D61);
 
     return Card(
       margin: const EdgeInsets.only(bottom: 14),
@@ -342,10 +414,10 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
               borderRadius: BorderRadius.circular(16),
               child: AspectRatio(
                 aspectRatio: 16 / 9,
-                child: _buildViewport(service, connected),
+                child: _buildViewport(service),
               ),
             ),
-            _buildDetectionBar(connected),
+            _buildDetectionBar(effectiveConnected),
             const SizedBox(height: 12),
             Wrap(
               spacing: 10,
@@ -353,7 +425,10 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
               children: [
                 FilledButton.icon(
                   key: const Key('camera-capture-button'),
-                  onPressed: connected && !_capturing && !_frameError
+                  onPressed:
+                      effectiveConnected &&
+                          !_capturing &&
+                          (!lanConnected || !_frameError)
                       ? _captureNow
                       : null,
                   icon: _capturing
@@ -368,30 +443,47 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
                       : const Icon(Icons.camera_alt_rounded),
                   label: Text(_capturing ? 'Capturing…' : 'Capture & Analyze'),
                 ),
-                OutlinedButton.icon(
-                  onPressed: connected
-                      ? () {
-                          setState(() {
-                            _paused = !_paused;
-                            if (!_paused) {
-                              _frameError = false;
-                              _tick = DateTime.now().millisecondsSinceEpoch;
-                            }
-                          });
-                          _syncTimer();
-                        }
-                      : null,
-                  icon: Icon(
-                    _paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                if (!lanConnected && cloudOnline)
+                  OutlinedButton.icon(
+                    onPressed: _toggleCloudBoost,
+                    icon: Icon(
+                      _cloudBoostActive
+                          ? Icons.bolt_rounded
+                          : Icons.cloud_sync_rounded,
+                    ),
+                    label: Text(
+                      _cloudBoostActive ? 'Stop 5s Live' : 'Cloud Live (5s)',
+                    ),
+                  )
+                else
+                  OutlinedButton.icon(
+                    onPressed: effectiveConnected
+                        ? () {
+                            setState(() {
+                              _paused = !_paused;
+                              if (!_paused) {
+                                _frameError = false;
+                                _tick = DateTime.now().millisecondsSinceEpoch;
+                              }
+                            });
+                            _syncTimer();
+                          }
+                        : null,
+                    icon: Icon(
+                      _paused
+                          ? Icons.play_arrow_rounded
+                          : Icons.pause_rounded,
+                    ),
+                    label: Text(_paused ? 'Resume' : 'Pause'),
                   ),
-                  label: Text(_paused ? 'Resume' : 'Pause'),
-                ),
               ],
             ),
             const SizedBox(height: 6),
-            const Text(
-              'Realtime AI detection runs locally on the Pi (zero Gemini quota). Press Capture & Analyze for rice-field health scan.',
-              style: TextStyle(fontSize: 12, color: Colors.blueGrey),
+            Text(
+              lanConnected
+                  ? 'Realtime AI detection runs locally on the Pi (zero Gemini quota). Press Capture & Analyze for rice-field health scan.'
+                  : 'Connected via Cloud Firestore (no tunnel needed). Tap Cloud Live (5s) for faster remote snapshots.',
+              style: const TextStyle(fontSize: 12, color: Colors.blueGrey),
             ),
           ],
         ),

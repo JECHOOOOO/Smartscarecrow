@@ -15,6 +15,7 @@ class AnalysisImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final imageUrl = analysis.imageUrl;
+    final imageBytes = analysis.imageBytes;
     if (imageUrl != null && imageUrl.isNotEmpty) {
       return Image.network(
         imageUrl,
@@ -25,7 +26,25 @@ class AnalysisImage extends StatelessWidget {
           if (progress == null) return child;
           return const Center(child: CircularProgressIndicator());
         },
-        errorBuilder: (_, _, _) => _FallbackImage(analysis: analysis, fit: fit),
+        errorBuilder: (_, _, _) {
+          if (imageBytes != null && imageBytes.isNotEmpty) {
+            return Image.memory(
+              imageBytes,
+              key: ValueKey('${analysis.analysisId}-mem'),
+              fit: fit,
+              gaplessPlayback: true,
+            );
+          }
+          return _FallbackImage(analysis: analysis, fit: fit);
+        },
+      );
+    }
+    if (imageBytes != null && imageBytes.isNotEmpty) {
+      return Image.memory(
+        imageBytes,
+        key: ValueKey('${analysis.analysisId}-mem'),
+        fit: fit,
+        gaplessPlayback: true,
       );
     }
     return _FallbackImage(analysis: analysis, fit: fit);

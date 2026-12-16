@@ -1,13 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 
-import '../models/crop_analysis.dart';
 import '../models/connection_alert.dart';
+import '../models/crop_analysis.dart';
 import '../models/spray_event.dart';
+import 'cloud_firestore_service.dart';
 
 const _configuredScarecrowApiUrl = String.fromEnvironment(
   'SCARECROW_API_URL',
@@ -55,6 +57,40 @@ class LiveAnalysisService extends ValueNotifier<CropAnalysis> {
 
   String baseUrl;
   final http.Client _client;
+  Timer? _timer;
+  StreamSubscription<List<CropAnalysis>>? _analysesSub;
+  StreamSubscription<Map<String, dynamic>?>? _deviceStateSub;
+
+  bool isConnected = false;
+  bool hasCheckedConnection = false;
+  bool cloudModeActive = false;
+  bool isCloudPiOnline = false;
+  DateTime? cloudHeartbeatAt;
+  Uint8List? cloudLiveFrameBytes;
+  DateTime? cloudLiveFrameAt;
+
+  bool get isEffectivelyConnected => isConnected || isCloudPiOnline;
+
+  Set<String> _alarmedComponents = {};
+  List<ConnectionAlert> get connectionAlerts => connectionHealth(
+    checked: hasCheckedConnection || cloudModeActive,
+    piOnline: isEffectivelyConnected,
+    telemetry: telemetry,
+    firebase: firebaseStatus,
+    now: DateTime.now(),
+  );
+  String? lastError;
+  final List<CropAnalysis> analysisHistory = [];
+  final List<Map<String, dynamic>> monitoringHistory = [];
+  Map<String, dynamic> telemetry = {};
+  DateTime? lastSeen;
+  DateTime? _lastSnapshot;
+  bool _refreshing = false;
+  bool hasPersistentHistory = false;
+  Map<String, dynamic> firebaseStatus = {};
+  List<SprayEvent> sprayHistory = [];
+  bool sprayHistoryConfigured = false;
+  DateTime? _lastCloudRefresh;
 
   void setBaseUrl(String newUrl) {
     final trimmed = newUrl.trim();
@@ -73,29 +109,6 @@ class LiveAnalysisService extends ValueNotifier<CropAnalysis> {
     notifyListeners();
     unawaited(refresh());
   }
-  Timer? _timer;
-  bool isConnected = false;
-  bool hasCheckedConnection = false;
-  Set<String> _alarmedComponents = {};
-  List<ConnectionAlert> get connectionAlerts => connectionHealth(
-    checked: hasCheckedConnection,
-    piOnline: isConnected,
-    telemetry: telemetry,
-    firebase: firebaseStatus,
-    now: DateTime.now(),
-  );
-  String? lastError;
-  final List<CropAnalysis> analysisHistory = [];
-  final List<Map<String, dynamic>> monitoringHistory = [];
-  Map<String, dynamic> telemetry = {};
-  DateTime? lastSeen;
-  DateTime? _lastSnapshot;
-  bool _refreshing = false;
-  bool hasPersistentHistory = false;
-  Map<String, dynamic> firebaseStatus = {};
-  List<SprayEvent> sprayHistory = [];
-  bool sprayHistoryConfigured = false;
-  DateTime? _lastCloudRefresh;
 
   void start() {
     if (_timer != null) return;
@@ -105,10 +118,136 @@ class LiveAnalysisService extends ValueNotifier<CropAnalysis> {
     });
   }
 
+  void startCloudSync() {
+    if (cloudModeActive) return;
+    cloudModeActive = true;
+    _analysesSub = cloudFirestoreService.streamAnalyses().listen(
+      (records) {
+        firebaseStatus = {
+          'connected': true,
+          'project_id': 'scarecrowapi-9d4ad',
+          'synced_records': records.length,
+          'checked_at': DateTime.now().toIso8601String(),
+        };
+        if (records.isNotEmpty) {
+          final merged =
+              <String, CropAnalysis>{
+                  for (final item in analysisHistory) item.analysisId: item,
+                  for (final item in records) item.analysisId: item,
+                }.values.toList()
+                ..sort((a, b) => b.analyzedAt.compareTo(a.analyzedAt));
+          analysisHistory
+            ..clear()
+            ..addAll(merged.take(500));
+          hasPersistentHistory = true;
+          final newest = analysisHistory.first;
+          if (!value.isLive ||
+              newest.analyzedAt.isAfter(value.analyzedAt) ||
+              (newest.analysisId == value.analysisId &&
+                  value.imageBytes == null &&
+                  newest.imageBytes != null)) {
+            value = newest;
+          }
+        }
+        notifyListeners();
+      },
+      onError: (_) {
+        firebaseStatus = {
+          'connected': false,
+          'project_id': 'scarecrowapi-9d4ad',
+          'checked_at': DateTime.now().toIso8601String(),
+        };
+        notifyListeners();
+      },
+    );
+
+    _deviceStateSub = cloudFirestoreService.streamDeviceState().listen(
+      (data) {
+        if (data == null) return;
+        DateTime? hb;
+        final rawTs = data['heartbeat_at'];
+        if (rawTs is Timestamp) {
+          hb = rawTs.toDate();
+        } else if (data['heartbeat_iso'] is String) {
+          hb = DateTime.tryParse(data['heartbeat_iso'] as String);
+        }
+        cloudHeartbeatAt = hb;
+        final now = DateTime.now();
+        isCloudPiOnline =
+            hb != null &&
+            !hb.isAfter(now.add(const Duration(minutes: 1))) &&
+            now.difference(hb) < const Duration(minutes: 3);
+        if (hb != null && (lastSeen == null || hb.isAfter(lastSeen!))) {
+          lastSeen = hb;
+        }
+
+        if (!isConnected) {
+          final rawTelemetry = data['telemetry'];
+          if (rawTelemetry is Map) {
+            telemetry = Map<String, dynamic>.from(rawTelemetry);
+          }
+          final rawDet = data['detections'];
+          if (rawDet is Map) {
+            liveDetections = Map<String, dynamic>.from(rawDet);
+          }
+        }
+
+        final frameB64 = data['live_frame_jpeg_base64'];
+        if (frameB64 is String && frameB64.isNotEmpty) {
+          try {
+            cloudLiveFrameBytes = base64Decode(frameB64);
+            cloudLiveFrameAt = DateTime.tryParse(
+              data['live_frame_at']?.toString() ?? '',
+            );
+          } catch (_) {
+            // Keep previous valid frame if decode fails.
+          }
+        }
+
+        firebaseStatus = {
+          ...firebaseStatus,
+          'connected': true,
+          'project_id': 'scarecrowapi-9d4ad',
+          'checked_at': DateTime.now().toIso8601String(),
+        };
+        notifyListeners();
+      },
+      onError: (_) {
+        isCloudPiOnline = false;
+        notifyListeners();
+      },
+    );
+  }
+
+  void stopCloudSync() {
+    cloudModeActive = false;
+    isCloudPiOnline = false;
+    cloudLiveFrameBytes = null;
+    cloudLiveFrameAt = null;
+    _analysesSub?.cancel();
+    _analysesSub = null;
+    _deviceStateSub?.cancel();
+    _deviceStateSub = null;
+    notifyListeners();
+  }
+
+  Future<void> requestCloudLiveBoost() async {
+    if (!cloudModeActive) return;
+    await cloudFirestoreService.sendCommand(type: 'cloud_stream_ping');
+  }
+
   Future<void> refresh() async {
     if (_refreshing) return;
     _refreshing = true;
     try {
+      // Refresh cloud heartbeat freshness even if LAN polling fails.
+      if (cloudHeartbeatAt != null) {
+        final now = DateTime.now();
+        isCloudPiOnline =
+            !cloudHeartbeatAt!.isAfter(now.add(const Duration(minutes: 1))) &&
+            now.difference(cloudHeartbeatAt!) < const Duration(minutes: 3);
+      }
+
       final separator = baseUrl.contains('?') ? '&' : '?';
       final uri = Uri.parse(
         '$baseUrl/latest.json${separator}t=${DateTime.now().millisecondsSinceEpoch}',
@@ -193,14 +332,14 @@ class LiveAnalysisService extends ValueNotifier<CropAnalysis> {
   }
 
   bool get isCameraOnline {
-    if (!isConnected) return false;
+    if (!isEffectivelyConnected) return false;
     final readingsAt = DateTime.tryParse(
       telemetry['readings_at']?.toString() ?? '',
     );
     if (readingsAt == null) return false;
     final now = DateTime.now();
     final fresh =
-        !readingsAt.isAfter(now) &&
+        !readingsAt.isAfter(now.add(const Duration(minutes: 1))) &&
         now.difference(readingsAt) < const Duration(minutes: 5);
     return fresh && telemetry['camera_online'] == true;
   }
@@ -222,7 +361,9 @@ class LiveAnalysisService extends ValueNotifier<CropAnalysis> {
   Map<String, dynamic> liveDetections = {};
 
   Future<Map<String, dynamic>?> fetchLiveDetections() async {
-    if (!isConnected) return null;
+    if (!isConnected) {
+      return liveDetections.isNotEmpty ? liveDetections : null;
+    }
     try {
       final base = baseUrl.endsWith('/')
           ? baseUrl.substring(0, baseUrl.length - 1)
@@ -248,6 +389,10 @@ class LiveAnalysisService extends ValueNotifier<CropAnalysis> {
   }
 
   Future<String> triggerCameraCapture() async {
+    if (!isConnected && cloudModeActive) {
+      await cloudFirestoreService.sendCommand(type: 'capture_analyze');
+      return 'Capture request sent via Cloud Firestore.';
+    }
     final base = baseUrl.endsWith('/')
         ? baseUrl.substring(0, baseUrl.length - 1)
         : baseUrl;
@@ -272,6 +417,20 @@ class LiveAnalysisService extends ValueNotifier<CropAnalysis> {
     required String filename,
     required String mimeType,
   }) async {
+    if (!isConnected && cloudModeActive) {
+      if (bytes.length > 500 * 1024) {
+        throw StateError(
+          'Cloud upload limit is 500 KB per image (use a smaller/compressed JPG on Mobile Data).',
+        );
+      }
+      final b64 = base64Encode(bytes);
+      await cloudFirestoreService.sendCommand(
+        type: 'upload_analyze',
+        imageBase64: b64,
+        filename: filename,
+      );
+      return 'Image ($filename) sent via Cloud Firestore for Gemini analysis.';
+    }
     final base = baseUrl.endsWith('/')
         ? baseUrl.substring(0, baseUrl.length - 1)
         : baseUrl;
@@ -298,6 +457,8 @@ class LiveAnalysisService extends ValueNotifier<CropAnalysis> {
   @override
   void dispose() {
     _timer?.cancel();
+    _analysesSub?.cancel();
+    _deviceStateSub?.cancel();
     _client.close();
     super.dispose();
   }

@@ -1,8 +1,14 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 class CropAnalysis {
   const CropAnalysis({
     required this.analysisId,
     this.imageAsset,
     this.imageUrl,
+    this.imageBytes,
     required this.isRiceField,
     required this.classification,
     required this.confidence,
@@ -24,6 +30,7 @@ class CropAnalysis {
 
   final String? imageAsset;
   final String? imageUrl;
+  final Uint8List? imageBytes;
   final bool isRiceField;
   final String classification;
   final int confidence;
@@ -76,6 +83,65 @@ class CropAnalysis {
       analyzedAt:
           DateTime.tryParse(json['analyzed_at']?.toString() ?? '') ??
           DateTime.now(),
+      isLive: true,
+    );
+  }
+
+  factory CropAnalysis.fromFirestoreMap(
+    Map<String, dynamic> data, {
+    required String docId,
+  }) {
+    const classifications = {
+      'HEALTHY',
+      'PEST_INFESTED',
+      'HARVESTING',
+      'INVALID_IMAGE',
+    };
+    final classification = data['classification']?.toString() ?? '';
+    final rawConf = data['confidence'];
+    final confidence = rawConf is num ? rawConf.round() : -1;
+    final isRiceField = data['is_rice_field'];
+    final evidence = data['visible_evidence'];
+    if (!classifications.contains(classification) ||
+        confidence < 0 ||
+        confidence > 100 ||
+        isRiceField is! bool ||
+        evidence is! List ||
+        data['reason'] is! String) {
+      throw const FormatException('Invalid Firestore crop-analysis document.');
+    }
+    if ((classification == 'INVALID_IMAGE') == isRiceField) {
+      throw const FormatException('Contradictory rice-field classification.');
+    }
+
+    DateTime analyzedAt = DateTime.now();
+    final rawDate = data['analyzed_at'];
+    if (rawDate is Timestamp) {
+      analyzedAt = rawDate.toDate();
+    } else if (rawDate is String) {
+      analyzedAt = DateTime.tryParse(rawDate) ?? DateTime.now();
+    }
+
+    Uint8List? previewBytes;
+    final b64 = data['preview_jpeg_base64'];
+    if (b64 is String && b64.isNotEmpty) {
+      try {
+        previewBytes = base64Decode(b64);
+      } catch (_) {
+        previewBytes = null;
+      }
+    }
+
+    return CropAnalysis(
+      analysisId: data['analysis_id']?.toString() ?? docId,
+      imageBytes: previewBytes,
+      isRiceField: isRiceField,
+      classification: classification,
+      confidence: confidence,
+      reason: data['reason'] as String,
+      visibleEvidence: evidence.map((item) => item.toString()).toList(),
+      source: 'Cloud Firestore · Gemini Vision',
+      analyzedAt: analyzedAt,
       isLive: true,
     );
   }
