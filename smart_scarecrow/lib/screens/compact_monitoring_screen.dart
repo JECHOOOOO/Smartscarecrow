@@ -4,6 +4,7 @@ import '../models/crop_analysis.dart';
 import '../services/live_analysis_service.dart';
 import '../widgets/analysis_image.dart';
 import '../widgets/live_camera_card.dart';
+import '../widgets/upload_analysis_button.dart';
 import 'monitoring_screen.dart';
 import '../widgets/nature_scaffold.dart';
 
@@ -268,6 +269,20 @@ class CompactMonitoringScreen extends StatelessWidget {
                         ).color(analysis.classification),
                       ),
                     ),
+                    Text(
+                      switch (analysis.classification) {
+                        'HEALTHY' => 'Status: Good (Healthy rice crop)',
+                        'PEST_INFESTED' =>
+                          'Status: Bad (Pest-infested / crop damage)',
+                        'HARVESTING' =>
+                          'Status: Ready for harvest / Harvesting',
+                        _ => 'Status: Not a valid rice-field image',
+                      },
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                     Text('Confidence: ${analysis.confidence}%'),
                     const SizedBox(height: 6),
                     Text(
@@ -283,27 +298,37 @@ class CompactMonitoringScreen extends StatelessWidget {
                         style: TextStyle(color: Colors.red),
                       ),
                     const SizedBox(height: 12),
-                    OutlinedButton.icon(
-                      onPressed: () => details(
-                        context,
-                        Column(
-                          children: [
-                            AspectRatio(
-                              aspectRatio: 4 / 3,
-                              child: AnalysisImage(analysis: analysis),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      children: [
+                        UploadAnalysisButton(connected: service.isConnected),
+                        OutlinedButton.icon(
+                          onPressed: () => details(
+                            context,
+                            Column(
+                              children: [
+                                AspectRatio(
+                                  aspectRatio: 4 / 3,
+                                  child: AnalysisImage(analysis: analysis),
+                                ),
+                                const SizedBox(height: 16),
+                                const MonitoringScreen(
+                                  tab: 0,
+                                ).analysisCard(analysis),
+                              ],
                             ),
-                            const SizedBox(height: 16),
-                            const MonitoringScreen(
-                              tab: 0,
-                            ).analysisCard(analysis),
-                          ],
+                          ),
+                          icon: const Icon(Icons.image_outlined),
+                          label: const Text('View image & analysis'),
                         ),
-                      ),
-                      icon: const Icon(Icons.image_outlined),
-                      label: const Text('View image & analysis'),
+                      ],
                     ),
-                  ] else
+                  ] else ...[
                     const Text('Waiting for a validated Raspberry Pi report.'),
+                    const SizedBox(height: 12),
+                    UploadAnalysisButton(connected: service.isConnected),
+                  ],
                 ],
               ),
             ),

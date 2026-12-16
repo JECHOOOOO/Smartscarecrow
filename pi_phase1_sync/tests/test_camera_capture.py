@@ -9,7 +9,7 @@ from pathlib import Path
 import time
 
 from camera_capture import update_camera_telemetry
-from live_server import capture_latest_frame
+from live_server import capture_latest_frame, save_uploaded_image
 
 
 def test_update_camera_telemetry_preserves_existing_sensors(tmp_path: Path) -> None:
@@ -75,3 +75,38 @@ def test_capture_latest_frame_rejects_missing_or_stale_frame(tmp_path: Path) -> 
     assert ok is False
     assert status == 503
     assert "stale" in str(payload["error"]).lower()
+
+
+def test_save_uploaded_image_accepts_jpg_png_webp(tmp_path: Path) -> None:
+    capture_dir = tmp_path / "test_images"
+    samples = [
+        (b"\xff\xd8\xff\xe0" + b"\x00" * 512 + b"\xff\xd9", ".jpg"),
+        (b"\x89PNG\r\n\x1a\n" + b"\x00" * 512, ".png"),
+        (b"RIFF\x00\x02\x00\x00WEBP" + b"\x00" * 512, ".webp"),
+    ]
+    for data, expected_ext in samples:
+        ok, payload, status = save_uploaded_image(capture_dir, data)
+        assert ok is True
+        assert status == 200
+        filename = str(payload["filename"])
+        assert filename.endswith(expected_ext)
+        saved = capture_dir / filename
+        assert saved.is_file()
+        assert saved.read_bytes() == data
+
+
+def test_save_uploaded_image_rejects_invalid_and_oversized(tmp_path: Path) -> None:
+    capture_dir = tmp_path / "test_images"
+
+    ok, _, status = save_uploaded_image(capture_dir, b"tiny")
+    assert ok is False
+    assert status == 400
+
+    ok, _, status = save_uploaded_image(capture_dir, b"not-an-image-" * 40)
+    assert ok is False
+    assert status == 400
+
+    big_jpeg = b"\xff\xd8\xff\xe0" + b"\x00" * 1024
+    ok, _, status = save_uploaded_image(capture_dir, big_jpeg, max_bytes=512)
+    assert ok is False
+    assert status == 413

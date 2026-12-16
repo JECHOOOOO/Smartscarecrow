@@ -11,6 +11,57 @@ from pathlib import Path
 import time
 import uuid
 
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+
+
+def detect_image_extension(data: bytes) -> str | None:
+    if data.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    return None
+
+
+def save_uploaded_image(
+    capture_directory: Path,
+    data: bytes,
+    *,
+    max_bytes: int = MAX_UPLOAD_BYTES,
+) -> tuple[bool, dict[str, object], int]:
+    """Validate and atomically save an uploaded image into test_images/ for Gemini analysis."""
+    if len(data) < 256:
+        return False, {"ok": False, "error": "Uploaded image is empty or too small."}, 400
+    if len(data) > max_bytes:
+        return False, {"ok": False, "error": "Image exceeds the 10 MB limit."}, 413
+    ext = detect_image_extension(data)
+    if ext is None:
+        return (
+            False,
+            {"ok": False, "error": "Unsupported image format. Use JPG, PNG, or WEBP."},
+            400,
+        )
+
+    capture_directory.mkdir(parents=True, exist_ok=True)
+    now = datetime.now(timezone.utc)
+    filename = f"upload_{now.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}{ext}"
+    destination = capture_directory / filename
+    temporary = destination.with_suffix(ext + ".tmp")
+    temporary.write_bytes(data)
+    os.chmod(temporary, 0o644)
+    temporary.replace(destination)
+    return (
+        True,
+        {
+            "ok": True,
+            "filename": filename,
+            "uploaded_at": now.isoformat(),
+            "message": "Image uploaded and queued for Gemini analysis.",
+        },
+        200,
+    )
+
 
 def resolve_live_frame_path(
     live_directory: Path,
@@ -113,16 +164,42 @@ class LiveFeedHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:
         clean_path = self.path.split("?", 1)[0]
-        if clean_path != "/api/capture":
-            self._send_json({"ok": False, "error": "Not found."}, status=404)
+        if clean_path == "/api/capture":
+            live_directory = Path(self.directory).resolve()
+            _, payload, status = capture_latest_frame(
+                live_directory,
+                self.capture_directory,
+                frame_path=self.frame_path,
+            )
+            self._send_json(payload, status=status)
             return
-        live_directory = Path(self.directory).resolve()
-        _, payload, status = capture_latest_frame(
-            live_directory,
-            self.capture_directory,
-            frame_path=self.frame_path,
-        )
-        self._send_json(payload, status=status)
+        if clean_path == "/api/upload":
+            raw_length = self.headers.get("Content-Length", "").strip()
+            try:
+                content_length = int(raw_length)
+            except ValueError:
+                self._send_json(
+                    {"ok": False, "error": "Missing or invalid Content-Length."},
+                    status=400,
+                )
+                return
+            if content_length <= 0:
+                self._send_json(
+                    {"ok": False, "error": "Uploaded image is empty or too small."},
+                    status=400,
+                )
+                return
+            if content_length > MAX_UPLOAD_BYTES:
+                self._send_json(
+                    {"ok": False, "error": "Image exceeds the 10 MB limit."},
+                    status=413,
+                )
+                return
+            data = self.rfile.read(content_length)
+            _, payload, status = save_uploaded_image(self.capture_directory, data)
+            self._send_json(payload, status=status)
+            return
+        self._send_json({"ok": False, "error": "Not found."}, status=404)
 
     def _serve_live_snapshot(self) -> None:
         live_directory = Path(self.directory).resolve()

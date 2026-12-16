@@ -267,6 +267,34 @@ class LiveAnalysisService extends ValueNotifier<CropAnalysis> {
     throw StateError(error ?? 'Capture failed (HTTP ${response.statusCode}).');
   }
 
+  Future<String> uploadImageForAnalysis(
+    Uint8List bytes, {
+    required String filename,
+    required String mimeType,
+  }) async {
+    final base = baseUrl.endsWith('/')
+        ? baseUrl.substring(0, baseUrl.length - 1)
+        : baseUrl;
+    final response = await _client
+        .post(
+          Uri.parse('$base/api/upload'),
+          headers: {'Content-Type': mimeType},
+          body: bytes,
+        )
+        .timeout(const Duration(seconds: 20));
+    final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+    if (response.statusCode == 200 &&
+        decoded is Map<String, dynamic> &&
+        decoded['ok'] == true) {
+      return decoded['message']?.toString() ??
+          'Image ($filename) uploaded for Gemini analysis.';
+    }
+    final error = decoded is Map<String, dynamic>
+        ? decoded['error']?.toString()
+        : null;
+    throw StateError(error ?? 'Upload failed (HTTP ${response.statusCode}).');
+  }
+
   @override
   void dispose() {
     _timer?.cancel();
