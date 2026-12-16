@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import '../services/live_analysis_service.dart';
 import '../widgets/mjpeg_stream_view_stub.dart'
     if (dart.library.js_interop) '../widgets/mjpeg_stream_view_web.dart';
+import '../widgets/webrtc_stream_view_stub.dart'
+    if (dart.library.js_interop) '../widgets/webrtc_stream_view_web.dart';
 
 class LiveCameraFullscreenPage extends StatefulWidget {
   const LiveCameraFullscreenPage({
@@ -33,6 +35,9 @@ class _LiveCameraFullscreenPageState extends State<LiveCameraFullscreenPage> {
   bool _frameError = false;
   late bool _cloudBoostActive;
   late Map<String, dynamic> _detections;
+  bool _preferWebRtc = true;
+  String _webRtcState = 'idle';
+  int _webRtcAttempt = 0;
 
   @override
   void initState() {
@@ -43,6 +48,7 @@ class _LiveCameraFullscreenPageState extends State<LiveCameraFullscreenPage> {
     _syncTimers();
     if (!liveAnalysisService.isConnected &&
         liveAnalysisService.isCloudPiOnline &&
+        !kIsWeb &&
         !_cloudBoostActive) {
       unawaited(_startCloudBoost());
     }
@@ -172,6 +178,15 @@ class _LiveCameraFullscreenPageState extends State<LiveCameraFullscreenPage> {
     }
   }
 
+  void _retryWebRtc() {
+    setState(() {
+      _preferWebRtc = true;
+      _paused = false;
+      _webRtcState = 'connecting';
+      _webRtcAttempt++;
+    });
+  }
+
   Widget _buildFeed(LiveAnalysisService service) {
     final lanConnected = service.isConnected;
     final cloudOnline = service.isCloudPiOnline;
@@ -189,24 +204,47 @@ class _LiveCameraFullscreenPageState extends State<LiveCameraFullscreenPage> {
     }
     if (!lanConnected && cloudOnline) {
       final cloudFrame = service.cloudLiveFrameBytes;
-      if (cloudFrame != null && cloudFrame.isNotEmpty) {
-        return InteractiveViewer(
-          minScale: 1.0,
-          maxScale: 4.0,
-          child: Center(
-            child: Image.memory(
-              cloudFrame,
-              fit: BoxFit.contain,
-              gaplessPlayback: true,
-              width: double.infinity,
-              height: double.infinity,
-            ),
-          ),
+      final snapshotView = (cloudFrame != null && cloudFrame.isNotEmpty)
+          ? Center(
+              child: Image.memory(
+                cloudFrame,
+                fit: BoxFit.contain,
+                gaplessPlayback: true,
+                width: double.infinity,
+                height: double.infinity,
+              ),
+            )
+          : const _FullscreenPlaceholder(
+              icon: Icons.cloud_sync_rounded,
+              message: 'Pi is online. Connecting Live HD video…',
+            );
+      if (kIsWeb && _preferWebRtc && _webRtcState != 'failed') {
+        final rtcView = buildWebRtcView(
+          key: ValueKey('fullscreen-webrtc-$_webRtcAttempt'),
+          objectFit: 'contain',
+          onStateChanged: (state) {
+            if (!mounted) return;
+            setState(() => _webRtcState = state);
+            if (state == 'failed' && !_cloudBoostActive) {
+              unawaited(_startCloudBoost());
+            }
+          },
         );
+        if (rtcView != null) {
+          return InteractiveViewer(
+            minScale: 1.0,
+            maxScale: 4.0,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [snapshotView, rtcView],
+            ),
+          );
+        }
       }
-      return const _FullscreenPlaceholder(
-        icon: Icons.cloud_sync_rounded,
-        message: 'Pi is online via Cloud Firestore. Loading snapshot…',
+      return InteractiveViewer(
+        minScale: 1.0,
+        maxScale: 4.0,
+        child: snapshotView,
       );
     }
     if (_frameError) {
@@ -327,19 +365,36 @@ class _LiveCameraFullscreenPageState extends State<LiveCameraFullscreenPage> {
     final effectiveConnected = service.isEffectivelyConnected;
     final cameraOnline = service.isCameraOnline;
 
+    final isWebRtcConnected =
+        !lanConnected &&
+        cloudOnline &&
+        kIsWeb &&
+        _preferWebRtc &&
+        _webRtcState == 'connected';
+    final isWebRtcConnecting =
+        !lanConnected &&
+        cloudOnline &&
+        kIsWeb &&
+        _preferWebRtc &&
+        (_webRtcState == 'connecting' || _webRtcState == 'idle');
+
     final badgeText = !effectiveConnected
         ? 'PI OFFLINE'
         : _paused
         ? 'PAUSED'
         : lanConnected
         ? (cameraOnline || !_frameError ? 'LIVE LAN' : 'CAMERA OFFLINE')
+        : isWebRtcConnected
+        ? 'LIVE HD'
+        : isWebRtcConnecting
+        ? 'CONNECTING HD'
         : (_cloudBoostActive ? 'CLOUD 2.5s' : 'CLOUD LIVE');
     final badgeColor =
         !effectiveConnected || (lanConnected && !cameraOnline && _frameError)
         ? Colors.blueGrey
         : _paused
         ? Colors.amber.shade600
-        : lanConnected
+        : (lanConnected || isWebRtcConnected)
         ? Colors.red.shade500
         : const Color(0xFF10B981);
 
@@ -449,7 +504,66 @@ class _LiveCameraFullscreenPageState extends State<LiveCameraFullscreenPage> {
                           _capturing ? 'Capturing…' : 'Capture & Analyze',
                         ),
                       ),
-                      if (!lanConnected && cloudOnline)
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: const BorderSide(color: Colors.white54),
+                        ),
+                        onPressed: effectiveConnected
+                            ? () {
+                                setState(() {
+                                  _paused = !_paused;
+                                  if (!_paused) {
+                                    _frameError = false;
+                                    _tick = DateTime.now()
+                                        .millisecondsSinceEpoch;
+                                    if (!lanConnected &&
+                                        cloudOnline &&
+                                        _preferWebRtc) {
+                                      _webRtcState = 'connecting';
+                                      _webRtcAttempt++;
+                                    }
+                                  }
+                                });
+                                _syncTimers();
+                              }
+                            : null,
+                        icon: Icon(
+                          _paused
+                              ? Icons.play_arrow_rounded
+                              : Icons.pause_rounded,
+                        ),
+                        label: Text(_paused ? 'Resume' : 'Pause'),
+                      ),
+                      if (!lanConnected && cloudOnline && kIsWeb)
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.white,
+                            side: const BorderSide(color: Colors.white54),
+                          ),
+                          onPressed: (!_preferWebRtc || _webRtcState == 'failed')
+                              ? _retryWebRtc
+                              : () {
+                                  setState(() {
+                                    _preferWebRtc = false;
+                                    _webRtcState = 'idle';
+                                  });
+                                  if (!_cloudBoostActive) {
+                                    unawaited(_startCloudBoost());
+                                  }
+                                },
+                          icon: Icon(
+                            (!_preferWebRtc || _webRtcState == 'failed')
+                                ? Icons.hd_rounded
+                                : Icons.photo_camera_back_rounded,
+                          ),
+                          label: Text(
+                            (!_preferWebRtc || _webRtcState == 'failed')
+                                ? 'Live HD (WebRTC)'
+                                : 'Snapshot (2.5s)',
+                          ),
+                        )
+                      else if (!lanConnected && cloudOnline)
                         OutlinedButton.icon(
                           style: OutlinedButton.styleFrom(
                             foregroundColor: Colors.white,
@@ -466,32 +580,6 @@ class _LiveCameraFullscreenPageState extends State<LiveCameraFullscreenPage> {
                                 ? 'Stop Cloud Live'
                                 : 'Cloud Live (2.5s)',
                           ),
-                        )
-                      else
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: Colors.white,
-                            side: const BorderSide(color: Colors.white54),
-                          ),
-                          onPressed: effectiveConnected
-                              ? () {
-                                  setState(() {
-                                    _paused = !_paused;
-                                    if (!_paused) {
-                                      _frameError = false;
-                                      _tick = DateTime.now()
-                                          .millisecondsSinceEpoch;
-                                    }
-                                  });
-                                  _syncTimers();
-                                }
-                              : null,
-                          icon: Icon(
-                            _paused
-                                ? Icons.play_arrow_rounded
-                                : Icons.pause_rounded,
-                          ),
-                          label: Text(_paused ? 'Resume' : 'Pause'),
                         ),
                     ],
                   ),

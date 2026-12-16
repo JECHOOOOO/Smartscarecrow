@@ -13,6 +13,7 @@ from services.cloud_sync import (
     sync_pending,
 )
 from services.firebase_service import FirebaseService
+from services.webrtc_streamer import WebRTCManager
 
 ROOT = Path(__file__).resolve().parent
 
@@ -91,9 +92,47 @@ def main():
     )
     watch = command_query.on_snapshot(on_command_snapshot)
 
+    webrtc_manager = WebRTCManager(
+        ROOT,
+        service.database,
+        device_id=settings.device_id,
+    )
+    try:
+        removed = webrtc_manager.cleanup_stale_sessions()
+        if removed:
+            print(f'Cleaned up {removed} stale WebRTC session doc(s).', flush=True)
+    except Exception:
+        pass
+
+    def on_webrtc_snapshot(col_snapshot, changes, _read_time):
+        for change in changes:
+            if change.type.name not in ('ADDED', 'MODIFIED'):
+                continue
+            doc = change.document
+            data = doc.to_dict() or {}
+            if data.get('status') != 'offer':
+                continue
+            if data.get('device_id') != settings.device_id:
+                continue
+            try:
+                webrtc_manager.handle_offer(doc.id, data)
+            except Exception as exc:
+                print(f'WebRTC offer {doc.id} error: {type(exc).__name__}', flush=True)
+
+    webrtc_query = (
+        service.database.collection('webrtc_sessions')
+        .where('device_id', '==', settings.device_id)
+        .where('status', '==', 'offer')
+    )
+    webrtc_watch = webrtc_query.on_snapshot(on_webrtc_snapshot)
+
     last_report_sync = 0.0
     last_state_push = 0.0
-    print(f'Firestore sync & command listener started for {settings.device_id}', flush=True)
+    webrtc_status = 'ACTIVE (aiortc)' if webrtc_manager.available else 'STANDBY (install aiortc)'
+    print(
+        f'Firestore sync & command listener started for {settings.device_id} | WebRTC: {webrtc_status}',
+        flush=True,
+    )
 
     try:
         while True:
@@ -141,6 +180,8 @@ def main():
             time.sleep(1.0)
     finally:
         watch.unsubscribe()
+        webrtc_watch.unsubscribe()
+        webrtc_manager.close()
 
 
 if __name__ == '__main__':

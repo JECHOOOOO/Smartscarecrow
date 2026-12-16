@@ -104,6 +104,43 @@ class CloudFirestoreService {
     final docRef = await _db.collection('device_commands').add(payload);
     return docRef.id;
   }
+
+  Future<String> createWebRtcOffer({
+    required String offerSdp,
+    String offerType = 'offer',
+    String deviceId = defaultDeviceId,
+  }) async {
+    final user = currentUser;
+    if (user == null) {
+      throw StateError('Please sign in first.');
+    }
+    final payload = <String, dynamic>{
+      'device_id': deviceId,
+      'requested_by': user.uid,
+      'status': 'offer',
+      'offer_sdp': offerSdp,
+      'offer_type': offerType,
+      'created_at': FieldValue.serverTimestamp(),
+    };
+    final docRef = await _db.collection('webrtc_sessions').add(payload);
+    return docRef.id;
+  }
+
+  Stream<Map<String, dynamic>?> streamWebRtcSession(String sessionId) {
+    return _db
+        .collection('webrtc_sessions')
+        .doc(sessionId)
+        .snapshots()
+        .map((snapshot) => snapshot.exists ? snapshot.data() : null);
+  }
+
+  Future<void> deleteWebRtcSession(String sessionId) async {
+    try {
+      await _db.collection('webrtc_sessions').doc(sessionId).delete();
+    } catch (_) {
+      // Ignore cleanup errors if Pi already deleted the signaling document.
+    }
+  }
 }
 
 final cloudFirestoreService = CloudFirestoreService.instance;

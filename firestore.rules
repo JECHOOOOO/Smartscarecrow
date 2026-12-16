@@ -52,6 +52,26 @@ rules_version = '2';
 //   - image_base64: string (required iff type == 'upload_analyze', length 100..700000; forbidden otherwise)
 //   - filename: string (optional iff type == 'upload_analyze', length 0..120; forbidden otherwise)
 //
+// Collection: webrtc_sessions
+// Document ID: {sessionId}
+// Access:
+//   - read, delete: Email/Password authenticated owner (`resource.data.requested_by == request.auth.uid`)
+//   - create: Email/Password authenticated user with strict offer schema validation
+//   - update: Denied for clients (Raspberry Pi Admin SDK writes answer_sdp, answer_type, status, answered_at, error_message)
+// Fields (on client create):
+//   - device_id: string (required, immutable, must equal 'raspberry-pi-scarecrow-01')
+//   - requested_by: string (required, immutable, must equal request.auth.uid)
+//   - status: string (required, must equal 'offer' on create)
+//   - offer_sdp: string (required, length 50..30000)
+//   - offer_type: string (required, must equal 'offer')
+//   - created_at: timestamp (required, immutable, must equal request.time / serverTimestamp)
+// Fields (added/updated by Raspberry Pi Admin SDK only):
+//   - answer_sdp: string
+//   - answer_type: string
+//   - status: string
+//   - answered_at: timestamp
+//   - error_message: string
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -168,6 +188,34 @@ service cloud.firestore {
              );
     }
 
+    // Strictly validate client-created webrtc_sessions offer documents.
+    function isValidWebRtcOffer(data) {
+      let allowedFields = [
+        'device_id',
+        'requested_by',
+        'status',
+        'offer_sdp',
+        'offer_type',
+        'created_at'
+      ];
+
+      return hasRequiredFields(data, allowedFields) &&
+             hasOnlyAllowedFields(data, allowedFields) &&
+             data.device_id is string &&
+             data.device_id == 'raspberry-pi-scarecrow-01' &&
+             data.requested_by is string &&
+             data.requested_by == request.auth.uid &&
+             data.status is string &&
+             data.status == 'offer' &&
+             data.offer_type is string &&
+             data.offer_type == 'offer' &&
+             data.offer_sdp is string &&
+             data.offer_sdp.size() >= 50 &&
+             data.offer_sdp.size() <= 30000 &&
+             data.created_at is timestamp &&
+             data.created_at == request.time;
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -190,6 +238,15 @@ service cloud.firestore {
       allow create: if isPasswordAuthenticated() &&
                        isValidDeviceCommand(request.resource.data);
       allow update, delete: if false;
+    }
+
+    // Lightweight vanilla-ICE WebRTC signaling between authenticated viewers and Raspberry Pi
+    match /webrtc_sessions/{sessionId} {
+      allow read, delete: if isPasswordAuthenticated() &&
+                             resource.data.requested_by == request.auth.uid;
+      allow create: if isPasswordAuthenticated() &&
+                       isValidWebRtcOffer(request.resource.data);
+      allow update: if false;
     }
 
     // Default deny-all for all other collections and subcollections

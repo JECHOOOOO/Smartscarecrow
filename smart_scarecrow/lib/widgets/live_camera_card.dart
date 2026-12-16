@@ -7,6 +7,8 @@ import '../screens/live_camera_fullscreen.dart';
 import '../services/live_analysis_service.dart';
 import 'mjpeg_stream_view_stub.dart'
     if (dart.library.js_interop) 'mjpeg_stream_view_web.dart';
+import 'webrtc_stream_view_stub.dart'
+    if (dart.library.js_interop) 'webrtc_stream_view_web.dart';
 
 class LiveCameraCard extends StatefulWidget {
   const LiveCameraCard({super.key});
@@ -26,6 +28,10 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
   bool _frameError = false;
   bool _cloudBoostActive = false;
   bool _autoBoostSent = false;
+  bool _preferWebRtc = true;
+  String _webRtcState = 'idle';
+  int _webRtcAttempt = 0;
+  bool _fullscreenOpen = false;
   Map<String, dynamic> _detections = {};
 
   void _syncTimer() {
@@ -165,6 +171,15 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
     }
   }
 
+  void _retryWebRtc() {
+    setState(() {
+      _preferWebRtc = true;
+      _paused = false;
+      _webRtcState = 'connecting';
+      _webRtcAttempt++;
+    });
+  }
+
   Widget _buildViewport(LiveAnalysisService service) {
     final lanConnected = service.isConnected;
     final cloudOnline = service.isCloudPiOnline;
@@ -181,17 +196,39 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
     }
     if (!lanConnected && cloudOnline) {
       final cloudFrame = service.cloudLiveFrameBytes;
-      if (cloudFrame != null && cloudFrame.isNotEmpty) {
-        return Image.memory(
-          cloudFrame,
-          fit: BoxFit.cover,
-          gaplessPlayback: true,
+      final snapshotView = (cloudFrame != null && cloudFrame.isNotEmpty)
+          ? Image.memory(
+              cloudFrame,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+            )
+          : const _CameraOfflineView(
+              message:
+                  'Pi is online via Cloud Firestore. Connecting Live HD video…',
+            );
+      if (kIsWeb &&
+          _preferWebRtc &&
+          !_fullscreenOpen &&
+          _webRtcState != 'failed') {
+        final rtcView = buildWebRtcView(
+          key: ValueKey('card-webrtc-$_webRtcAttempt'),
+          objectFit: 'cover',
+          onStateChanged: (state) {
+            if (!mounted) return;
+            setState(() => _webRtcState = state);
+            if (state == 'failed') {
+              _maybeAutoBoostCloudLive();
+            }
+          },
         );
+        if (rtcView != null) {
+          return Stack(
+            fit: StackFit.expand,
+            children: [snapshotView, rtcView],
+          );
+        }
       }
-      return const _CameraOfflineView(
-        message:
-            'Pi is online via Cloud Firestore. Waiting for next camera snapshot…',
-      );
+      return snapshotView;
     }
     if (_frameError) {
       return const _CameraOfflineView(
@@ -358,18 +395,36 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
     final effectiveConnected = service.isEffectivelyConnected;
     final cameraOnline = service.isCameraOnline;
 
+    final isWebRtcConnected =
+        !lanConnected &&
+        cloudOnline &&
+        kIsWeb &&
+        _preferWebRtc &&
+        _webRtcState == 'connected';
+    final isWebRtcConnecting =
+        !lanConnected &&
+        cloudOnline &&
+        kIsWeb &&
+        _preferWebRtc &&
+        !_fullscreenOpen &&
+        (_webRtcState == 'connecting' || _webRtcState == 'idle');
+
     final badgeText = !effectiveConnected
         ? 'PI OFFLINE'
         : _paused
         ? 'PAUSED'
         : lanConnected
         ? (cameraOnline || !_frameError ? 'LIVE LAN' : 'CAMERA OFFLINE')
+        : isWebRtcConnected
+        ? 'LIVE HD'
+        : isWebRtcConnecting
+        ? 'CONNECTING HD'
         : (_cloudBoostActive ? 'CLOUD 2.5s' : 'CLOUD LIVE');
     final badgeColor = !effectiveConnected || (lanConnected && !cameraOnline && _frameError)
         ? Colors.blueGrey
         : _paused
         ? Colors.amber.shade800
-        : lanConnected
+        : (lanConnected || isWebRtcConnected)
         ? Colors.red.shade700
         : const Color(0xFF147D61);
 
@@ -439,17 +494,32 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
                         child: IconButton(
                           key: const Key('camera-maximize-button'),
                           tooltip: 'Maximize live view',
-                          onPressed: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => LiveCameraFullscreenPage(
-                                  initialDetections: _detections.isNotEmpty
-                                      ? _detections
-                                      : service.liveDetections,
-                                  initialCloudBoostActive: _cloudBoostActive,
+                          onPressed: () async {
+                            setState(() {
+                              _fullscreenOpen = true;
+                              if (_webRtcState != 'failed') {
+                                _webRtcState = 'idle';
+                              }
+                            });
+                            try {
+                              await Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => LiveCameraFullscreenPage(
+                                    initialDetections: _detections.isNotEmpty
+                                        ? _detections
+                                        : service.liveDetections,
+                                    initialCloudBoostActive: _cloudBoostActive,
+                                  ),
                                 ),
-                              ),
-                            );
+                              );
+                            } finally {
+                              if (mounted) {
+                                setState(() {
+                                  _fullscreenOpen = false;
+                                  _webRtcAttempt++;
+                                });
+                              }
+                            }
                           },
                           icon: const Icon(
                             Icons.fullscreen_rounded,
@@ -489,7 +559,53 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
                       : const Icon(Icons.camera_alt_rounded),
                   label: Text(_capturing ? 'Capturing…' : 'Capture & Analyze'),
                 ),
-                if (!lanConnected && cloudOnline)
+                OutlinedButton.icon(
+                  onPressed: effectiveConnected
+                      ? () {
+                          setState(() {
+                            _paused = !_paused;
+                            if (!_paused) {
+                              _frameError = false;
+                              _tick = DateTime.now().millisecondsSinceEpoch;
+                              if (!lanConnected && cloudOnline && _preferWebRtc) {
+                                _webRtcState = 'connecting';
+                                _webRtcAttempt++;
+                              }
+                            }
+                          });
+                          _syncTimer();
+                        }
+                      : null,
+                  icon: Icon(
+                    _paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                  ),
+                  label: Text(_paused ? 'Resume' : 'Pause'),
+                ),
+                if (!lanConnected && cloudOnline && kIsWeb)
+                  OutlinedButton.icon(
+                    onPressed: (!_preferWebRtc || _webRtcState == 'failed')
+                        ? _retryWebRtc
+                        : () {
+                            setState(() {
+                              _preferWebRtc = false;
+                              _webRtcState = 'idle';
+                            });
+                            if (!_cloudBoostActive) {
+                              unawaited(_toggleCloudBoost());
+                            }
+                          },
+                    icon: Icon(
+                      (!_preferWebRtc || _webRtcState == 'failed')
+                          ? Icons.hd_rounded
+                          : Icons.photo_camera_back_rounded,
+                    ),
+                    label: Text(
+                      (!_preferWebRtc || _webRtcState == 'failed')
+                          ? 'Live HD (WebRTC)'
+                          : 'Snapshot (2.5s)',
+                    ),
+                  )
+                else if (!lanConnected && cloudOnline)
                   OutlinedButton.icon(
                     onPressed: _toggleCloudBoost,
                     icon: Icon(
@@ -502,27 +618,6 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
                           ? 'Stop Cloud Live'
                           : 'Cloud Live (2.5s)',
                     ),
-                  )
-                else
-                  OutlinedButton.icon(
-                    onPressed: effectiveConnected
-                        ? () {
-                            setState(() {
-                              _paused = !_paused;
-                              if (!_paused) {
-                                _frameError = false;
-                                _tick = DateTime.now().millisecondsSinceEpoch;
-                              }
-                            });
-                            _syncTimer();
-                          }
-                        : null,
-                    icon: Icon(
-                      _paused
-                          ? Icons.play_arrow_rounded
-                          : Icons.pause_rounded,
-                    ),
-                    label: Text(_paused ? 'Resume' : 'Pause'),
                   ),
               ],
             ),
@@ -530,7 +625,7 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
             Text(
               lanConnected
                   ? 'Realtime AI detection runs locally on the Pi (zero Gemini quota). Press Capture & Analyze for rice-field health scan.'
-                  : 'Connected via Cloud Firestore (no tunnel needed). Tap Cloud Live (2.5s) or Maximize for faster remote viewing.',
+                  : 'Peer-to-peer Live HD video (zero video storage in Firestore). Automatically falls back to snapshots if blocked by network.',
               style: const TextStyle(fontSize: 12, color: Colors.blueGrey),
             ),
           ],
