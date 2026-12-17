@@ -14,6 +14,7 @@ external JSPromise<JSString> _jsCreateSession(
   JSString sessionKey,
   web.HTMLVideoElement videoEl,
   JSFunction onStateChange,
+  JSFunction onDetections,
 );
 
 @JS('scarecrowWebRTC.applyAnswer')
@@ -30,12 +31,14 @@ int _nextWebRtcViewId = 0;
 
 Widget? buildWebRtcView({
   required ValueChanged<String> onStateChanged,
+  ValueChanged<Map<String, dynamic>>? onDetections,
   String objectFit = 'cover',
   Key? key,
 }) {
   return _WebRtcVideoView(
     key: key,
     onStateChanged: onStateChanged,
+    onDetections: onDetections,
     objectFit: objectFit,
   );
 }
@@ -43,11 +46,13 @@ Widget? buildWebRtcView({
 class _WebRtcVideoView extends StatefulWidget {
   const _WebRtcVideoView({
     required this.onStateChanged,
+    this.onDetections,
     this.objectFit = 'cover',
     super.key,
   });
 
   final ValueChanged<String> onStateChanged;
+  final ValueChanged<Map<String, dynamic>>? onDetections;
   final String objectFit;
 
   @override
@@ -119,10 +124,26 @@ class _WebRtcVideoViewState extends State<_WebRtcVideoView> {
         }
       }).toJS;
 
+      final onDetectionsJs = ((JSString rawJson) {
+        if (_disposed || widget.onDetections == null) return;
+        try {
+          final decoded = jsonDecode(rawJson.toDart);
+          if (decoded is Map) {
+            final map = Map<String, dynamic>.from(decoded);
+            scheduleMicrotask(() {
+              if (!_disposed && mounted) {
+                widget.onDetections?.call(map);
+              }
+            });
+          }
+        } catch (_) {}
+      }).toJS;
+
       final offerJsonStr = (await _jsCreateSession(
         _sessionKey.toJS,
         video,
         onStateJs,
+        onDetectionsJs,
       ).toDart).toDart;
       if (_disposed) return;
 

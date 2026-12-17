@@ -52,7 +52,7 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
     final shouldPollDetections = liveAnalysisService.isConnected && !_paused;
     if (shouldPollDetections && _detectionTimer == null) {
       unawaited(_refreshDetections());
-      _detectionTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      _detectionTimer = Timer.periodic(const Duration(milliseconds: 350), (_) {
         if (!mounted || _paused || !liveAnalysisService.isConnected) return;
         unawaited(_refreshDetections());
       });
@@ -228,6 +228,10 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
             if (state == 'failed') {
               _maybeAutoBoostCloudLive();
             }
+          },
+          onDetections: (det) {
+            if (!mounted) return;
+            setState(() => _detections = det);
           },
         );
         if (rtcView != null) {
@@ -407,15 +411,13 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
                 'Human',
                 scoreOf('human'),
                 const Color(0xFF1E6EDC),
-                topLabel == 'HUMAN',
+                scoreOf('human') > 0,
               ),
               scoreChip(
                 'Animals / Birds',
                 animalsBirdsScore,
                 const Color(0xFFD65A1E),
-                topLabel == 'ANIMALS/BIRDS' ||
-                    topLabel == 'BIRD' ||
-                    topLabel == 'ANIMAL',
+                animalsBirdsScore > 0,
               ),
               scoreChip(
                 'Field',

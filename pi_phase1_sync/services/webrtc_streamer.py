@@ -318,6 +318,35 @@ class WebRTCManager:
             if state in ('failed', 'closed'):
                 await self._close_session(session_id, delete_doc=True)
 
+        @pc.on('datachannel')
+        def _on_datachannel(channel) -> None:
+            if getattr(channel, 'label', '') != 'detections':
+                return
+
+            async def _push_detections() -> None:
+                det_path = self.project_root / 'live' / 'camera' / 'detections.json'
+                last_text = ''
+                while (
+                    getattr(channel, 'readyState', '') == 'open'
+                    and pc.connectionState != 'closed'
+                ):
+                    try:
+                        if det_path.is_file():
+                            text = det_path.read_text(encoding='utf-8')
+                            if text and text != last_text:
+                                channel.send(text)
+                                last_text = text
+                    except Exception:
+                        pass
+                    await asyncio.sleep(0.25)
+
+            if getattr(channel, 'readyState', '') == 'open':
+                asyncio.create_task(_push_detections())
+            else:
+                @channel.on('open')
+                def _on_open() -> None:
+                    asyncio.create_task(_push_detections())
+
         try:
             await pc.setRemoteDescription(
                 RTCSessionDescription(sdp=offer_sdp, type=offer_type)

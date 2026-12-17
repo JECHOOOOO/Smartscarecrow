@@ -134,3 +134,42 @@ def test_motion_zoom_tracker_detects_fast_moving_bird() -> None:
     cx1, cy1, cx2, cy2 = crops2[0]
     assert cx1 <= 1400 and 1428 <= cx2
     assert cy1 <= 300 and 328 <= cy2
+
+
+def test_yolov8n_keeps_held_bird_photo_inside_human_box() -> None:
+    """When testing by holding up a bird photo in front of yourself, YOLOv8n must NOT suppress it."""
+    from pathlib import Path
+    from services.detector import RealtimeDetector
+
+    det = RealtimeDetector.__new__(RealtimeDetector)
+    det.ready = True
+    det._cv2 = object()
+    det._np = object()
+    det._backend = "yolo_ort"
+    det.model_name = "YOLOv8n-ONNX"
+    det.status_message = "YOLOv8n ONNX + Motion Zoom active"
+    det._cycle_count = 1  # Next increment -> 2 (full-frame pass)
+    det._prev_full_boxes = []
+    det._prev_full_ts = 0.0
+    det._prev_zoom_boxes = []
+    det._prev_zoom_ts = 0.0
+    det.last_motion_regions = []
+
+    class _NoMotion:
+        def update(self, _f, _c, _n):
+            return [], []
+
+    det._motion_tracker = _NoMotion()  # type: ignore[assignment]
+    det._infer_region = lambda _img, is_zoom_crop=False: [  # type: ignore[method-assign]
+        ("HUMAN", "person", 0.91, 100, 50, 1800, 1050),
+        ("ANIMALS/BIRDS", "bird", 0.42, 700, 400, 1100, 750),
+    ]
+
+    class _FakeFrame:
+        shape = (1080, 1920, 3)
+
+    boxes, summary = det.detect_frame(_FakeFrame())
+    categories = {b["category"] for b in boxes}
+    assert categories == {"HUMAN", "ANIMALS/BIRDS"}
+    assert summary["scores"]["human"] == 91
+    assert summary["scores"]["animals_birds"] == 42

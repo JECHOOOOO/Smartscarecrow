@@ -97,7 +97,7 @@ class _LiveCameraFullscreenPageState extends State<LiveCameraFullscreenPage> {
     final shouldPollDetections = liveAnalysisService.isConnected && !_paused;
     if (shouldPollDetections && _detectionTimer == null) {
       unawaited(_refreshDetections());
-      _detectionTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      _detectionTimer = Timer.periodic(const Duration(milliseconds: 350), (_) {
         if (!mounted || _paused || !liveAnalysisService.isConnected) return;
         unawaited(_refreshDetections());
       });
@@ -238,6 +238,10 @@ class _LiveCameraFullscreenPageState extends State<LiveCameraFullscreenPage> {
             if (state == 'failed' && !_cloudBoostActive) {
               unawaited(_startCloudBoost());
             }
+          },
+          onDetections: (det) {
+            if (!mounted) return;
+            setState(() => _detections = det);
           },
         );
         if (rtcView != null) {

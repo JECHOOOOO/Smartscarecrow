@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+import time
 from typing import Any
 
 
@@ -458,9 +459,13 @@ class RealtimeDetector:
         self.model_name: str = "Unavailable"
         self.ready = False
         self.status_message = "Initializing detector..."
-        self._motion_tracker = MotionZoomTracker()
+        self._motion_tracker = MotionZoomTracker(max_crops=1)
         self.last_motion_regions: list[tuple[float, float, float, float]] = []
         self._cycle_count = 0
+        self._prev_full_boxes: list[dict[str, Any]] = []
+        self._prev_full_ts: float = 0.0
+        self._prev_zoom_boxes: list[dict[str, Any]] = []
+        self._prev_zoom_ts: float = 0.0
         self._load()
 
     def _load(self) -> None:
@@ -483,8 +488,9 @@ class RealtimeDetector:
                 import onnxruntime as ort  # type: ignore
 
                 opts = ort.SessionOptions()
-                opts.intra_op_num_threads = 2
+                opts.intra_op_num_threads = 3
                 opts.inter_op_num_threads = 1
+                opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
                 session = ort.InferenceSession(
                     str(onnx_path),
                     sess_options=opts,
@@ -574,8 +580,8 @@ class RealtimeDetector:
                 pad_y=pad_y,
                 img_w=w,
                 img_h=h,
-                human_threshold=0.50 if is_zoom_crop else 0.55,
-                animal_threshold=0.35 if is_zoom_crop else 0.45,
+                human_threshold=0.45,
+                animal_threshold=0.22 if is_zoom_crop else 0.25,
             )
 
         # MobileNet-SSD Caffe fallback
@@ -637,46 +643,43 @@ class RealtimeDetector:
 
         h, w = frame.shape[:2]
         self._cycle_count += 1
+        now_mono = time.monotonic()
 
         motion_norm, zoom_crops = self._motion_tracker.update(frame, self._cv2, self._np)
         self.last_motion_regions = motion_norm
         motion_active = len(motion_norm) > 0
 
-        # Collect candidates in normalized [0.0..1.0] full-frame coordinates
-        all_candidates: list[dict[str, Any]] = []
-
-        # 1. Auto-Zoom Motion Crops first (high-res distant/fast bird detection!)
-        for cx1, cy1, cx2, cy2 in zoom_crops:
-            crop = frame[cy1:cy2, cx1:cx2]
-            if crop.size == 0:
-                continue
-            for cat, raw_label, conf, rx1, ry1, rx2, ry2 in self._infer_region(
-                crop, is_zoom_crop=True
-            ):
-                all_candidates.append(
-                    {
-                        "category": cat,
-                        "label": raw_label,
-                        "confidence": conf,
-                        "nx1": (cx1 + rx1) / float(w),
-                        "ny1": (cy1 + ry1) / float(h),
-                        "nx2": (cx1 + rx2) / float(w),
-                        "ny2": (cy1 + ry2) / float(h),
-                        "from_zoom": True,
-                    }
-                )
-
-        # 2. Full-frame pass (always when calm, or every 2nd cycle / when zoom found nothing)
-        run_full_frame = (
-            not zoom_crops
-            or not all_candidates
-            or (self._cycle_count % 2 == 0)
-        )
-        if run_full_frame:
+        # Single-pass alternating schedule (~220ms/update instead of running both back-to-back)
+        run_zoom = bool(zoom_crops) and (self._cycle_count % 2 == 1)
+        if run_zoom:
+            fresh_zoom: list[dict[str, Any]] = []
+            for cx1, cy1, cx2, cy2 in zoom_crops[:1]:
+                crop = frame[cy1:cy2, cx1:cx2]
+                if crop.size == 0:
+                    continue
+                for cat, raw_label, conf, rx1, ry1, rx2, ry2 in self._infer_region(
+                    crop, is_zoom_crop=True
+                ):
+                    fresh_zoom.append(
+                        {
+                            "category": cat,
+                            "label": raw_label,
+                            "confidence": conf,
+                            "nx1": (cx1 + rx1) / float(w),
+                            "ny1": (cy1 + ry1) / float(h),
+                            "nx2": (cx1 + rx2) / float(w),
+                            "ny2": (cy1 + ry2) / float(h),
+                            "from_zoom": True,
+                        }
+                    )
+            self._prev_zoom_boxes = fresh_zoom
+            self._prev_zoom_ts = now_mono
+        else:
+            fresh_full: list[dict[str, Any]] = []
             for cat, raw_label, conf, rx1, ry1, rx2, ry2 in self._infer_region(
                 frame, is_zoom_crop=False
             ):
-                all_candidates.append(
+                fresh_full.append(
                     {
                         "category": cat,
                         "label": raw_label,
@@ -688,6 +691,15 @@ class RealtimeDetector:
                         "from_zoom": False,
                     }
                 )
+            self._prev_full_boxes = fresh_full
+            self._prev_full_ts = now_mono
+
+        # Merge current pass with short-lived (<0.9s) previous pass so boxes stay rock-steady
+        all_candidates: list[dict[str, Any]] = []
+        if (now_mono - self._prev_zoom_ts) <= 0.9:
+            all_candidates.extend(self._prev_zoom_boxes)
+        if (now_mono - self._prev_full_ts) <= 0.9:
+            all_candidates.extend(self._prev_full_boxes)
 
         # 3. Global IoU NMS across zoom crops + full frame
         all_candidates.sort(key=lambda item: float(item["confidence"]), reverse=True)
@@ -701,16 +713,21 @@ class RealtimeDetector:
                 continue
             kept.append(cand)
 
-        # 4. Suppress noisy animal/bird false positives inside a human box
-        human_boxes = [
-            (k["nx1"], k["ny1"], k["nx2"], k["ny2"])
-            for k in kept
-            if k["category"] == "HUMAN"
-        ]
+        # 4. Suppress noisy animal/bird false positives inside a human box ONLY on legacy MobileNet-SSD.
+        # On YOLOv8n, keep ANIMALS/BIRDS inside a human box so held-up test photos & pets are detected!
+        human_boxes = (
+            [
+                (k["nx1"], k["ny1"], k["nx2"], k["ny2"])
+                for k in kept
+                if k["category"] == "HUMAN"
+            ]
+            if self._backend == "mobilenet_cv2"
+            else []
+        )
         clean_boxes: list[dict[str, Any]] = []
         for item in kept:
             box = (item["nx1"], item["ny1"], item["nx2"], item["ny2"])
-            if item["category"] == "ANIMALS/BIRDS" and any(
+            if human_boxes and item["category"] == "ANIMALS/BIRDS" and any(
                 _center_inside_norm(box, hb) for hb in human_boxes
             ):
                 continue

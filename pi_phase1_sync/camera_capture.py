@@ -233,7 +233,7 @@ class UsbCameraReader:
         scale = min(float(preview_width) / float(w), float(preview_height) / float(h))
         new_w = max(2, int(round(w * scale)))
         new_h = max(2, int(round(h * scale)))
-        return self._cv2.resize(frame, (new_w, new_h), interpolation=self._cv2.INTER_AREA)
+        return self._cv2.resize(frame, (new_w, new_h), interpolation=self._cv2.INTER_LINEAR)
 
     def read_bgr(self) -> Any | None:
         if self._cv2 is None:
@@ -353,7 +353,7 @@ def main(argv: list[str] | None = None) -> int:
                 if frame_ref is None:
                     stop_event.wait(0.05)
                     continue
-                wait_s = 0.35
+                wait_s = 0.08
                 try:
                     frame_copy = frame_ref.copy()
                     boxes, summary = detector.detect_frame(frame_copy)
@@ -363,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
                         cached_motion[:] = motion_regions
                     atomic_write_json(detections_path, summary, mode=0o644)
                     if summary.get("motion_active"):
-                        wait_s = 0.18
+                        wait_s = 0.04
                 except Exception:
                     pass
                 stop_event.wait(wait_s)

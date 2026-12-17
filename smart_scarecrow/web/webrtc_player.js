@@ -37,11 +37,22 @@
   }
 
   window.scarecrowWebRTC = {
-    async createSession(sessionKey, videoEl, onStateChange) {
+    async createSession(sessionKey, videoEl, onStateChange, onDetections) {
       this.closeSession(sessionKey);
 
       const pc = new RTCPeerConnection({ iceServers: STUN_SERVERS });
-      sessions.set(sessionKey, { pc, videoEl });
+      let dc = null;
+      try {
+        dc = pc.createDataChannel('detections');
+        dc.onmessage = (event) => {
+          try {
+            if (typeof onDetections === 'function' && typeof event.data === 'string') {
+              onDetections(event.data);
+            }
+          } catch (_) {}
+        };
+      } catch (_) {}
+      sessions.set(sessionKey, { pc, videoEl, dc });
 
       const notify = (state) => {
         try {
@@ -110,6 +121,12 @@
       const entry = sessions.get(sessionKey);
       if (!entry) return;
       sessions.delete(sessionKey);
+      try {
+        if (entry.dc) {
+          entry.dc.onmessage = null;
+          entry.dc.close();
+        }
+      } catch (_) {}
       try {
         entry.pc.ontrack = null;
         entry.pc.onconnectionstatechange = null;
