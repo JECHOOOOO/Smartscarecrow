@@ -195,6 +195,15 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
       );
     }
     if (!lanConnected && cloudOnline) {
+      final cameraExplicitlyOffline =
+          service.telemetry.containsKey('camera_online') &&
+          !service.isCameraOnline;
+      if (cameraExplicitlyOffline) {
+        return const _CameraOfflineView(
+          message:
+              'Raspberry Pi is online, but USB camera (/dev/video0) is offline. Check the webcam USB cable or reboot the Pi.',
+        );
+      }
       final cloudFrame = service.cloudLiveFrameBytes;
       final snapshotView = (cloudFrame != null && cloudFrame.isNotEmpty)
           ? Image.memory(
@@ -394,16 +403,22 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
     final cloudOnline = service.isCloudPiOnline;
     final effectiveConnected = service.isEffectivelyConnected;
     final cameraOnline = service.isCameraOnline;
+    final cameraExplicitlyOffline =
+        effectiveConnected &&
+        service.telemetry.containsKey('camera_online') &&
+        !cameraOnline;
 
     final isWebRtcConnected =
         !lanConnected &&
         cloudOnline &&
+        !cameraExplicitlyOffline &&
         kIsWeb &&
         _preferWebRtc &&
         _webRtcState == 'connected';
     final isWebRtcConnecting =
         !lanConnected &&
         cloudOnline &&
+        !cameraExplicitlyOffline &&
         kIsWeb &&
         _preferWebRtc &&
         !_fullscreenOpen &&
@@ -413,6 +428,8 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
         ? 'PI OFFLINE'
         : _paused
         ? 'PAUSED'
+        : cameraExplicitlyOffline
+        ? 'CAMERA OFFLINE'
         : lanConnected
         ? (cameraOnline || !_frameError ? 'LIVE LAN' : 'CAMERA OFFLINE')
         : isWebRtcConnected
@@ -420,7 +437,10 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
         : isWebRtcConnecting
         ? 'CONNECTING HD'
         : (_cloudBoostActive ? 'CLOUD 2.5s' : 'CLOUD LIVE');
-    final badgeColor = !effectiveConnected || (lanConnected && !cameraOnline && _frameError)
+    final badgeColor =
+        !effectiveConnected ||
+            cameraExplicitlyOffline ||
+            (lanConnected && !cameraOnline && _frameError)
         ? Colors.blueGrey
         : _paused
         ? Colors.amber.shade800
@@ -543,6 +563,7 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
                   key: const Key('camera-capture-button'),
                   onPressed:
                       effectiveConnected &&
+                          !cameraExplicitlyOffline &&
                           !_capturing &&
                           (!lanConnected || !_frameError)
                       ? _captureNow

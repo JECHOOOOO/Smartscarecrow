@@ -203,6 +203,16 @@ class _LiveCameraFullscreenPageState extends State<LiveCameraFullscreenPage> {
       );
     }
     if (!lanConnected && cloudOnline) {
+      final cameraExplicitlyOffline =
+          service.telemetry.containsKey('camera_online') &&
+          !service.isCameraOnline;
+      if (cameraExplicitlyOffline) {
+        return const _FullscreenPlaceholder(
+          icon: Icons.videocam_off_outlined,
+          message:
+              'Raspberry Pi is online, but USB camera (/dev/video0) is offline. Check the webcam USB cable or reboot the Pi.',
+        );
+      }
       final cloudFrame = service.cloudLiveFrameBytes;
       final snapshotView = (cloudFrame != null && cloudFrame.isNotEmpty)
           ? Center(
@@ -364,16 +374,22 @@ class _LiveCameraFullscreenPageState extends State<LiveCameraFullscreenPage> {
     final cloudOnline = service.isCloudPiOnline;
     final effectiveConnected = service.isEffectivelyConnected;
     final cameraOnline = service.isCameraOnline;
+    final cameraExplicitlyOffline =
+        effectiveConnected &&
+        service.telemetry.containsKey('camera_online') &&
+        !cameraOnline;
 
     final isWebRtcConnected =
         !lanConnected &&
         cloudOnline &&
+        !cameraExplicitlyOffline &&
         kIsWeb &&
         _preferWebRtc &&
         _webRtcState == 'connected';
     final isWebRtcConnecting =
         !lanConnected &&
         cloudOnline &&
+        !cameraExplicitlyOffline &&
         kIsWeb &&
         _preferWebRtc &&
         (_webRtcState == 'connecting' || _webRtcState == 'idle');
@@ -382,6 +398,8 @@ class _LiveCameraFullscreenPageState extends State<LiveCameraFullscreenPage> {
         ? 'PI OFFLINE'
         : _paused
         ? 'PAUSED'
+        : cameraExplicitlyOffline
+        ? 'CAMERA OFFLINE'
         : lanConnected
         ? (cameraOnline || !_frameError ? 'LIVE LAN' : 'CAMERA OFFLINE')
         : isWebRtcConnected
@@ -390,7 +408,9 @@ class _LiveCameraFullscreenPageState extends State<LiveCameraFullscreenPage> {
         ? 'CONNECTING HD'
         : (_cloudBoostActive ? 'CLOUD 2.5s' : 'CLOUD LIVE');
     final badgeColor =
-        !effectiveConnected || (lanConnected && !cameraOnline && _frameError)
+        !effectiveConnected ||
+            cameraExplicitlyOffline ||
+            (lanConnected && !cameraOnline && _frameError)
         ? Colors.blueGrey
         : _paused
         ? Colors.amber.shade600
@@ -486,6 +506,7 @@ class _LiveCameraFullscreenPageState extends State<LiveCameraFullscreenPage> {
                       FilledButton.icon(
                         onPressed:
                             effectiveConnected &&
+                                !cameraExplicitlyOffline &&
                                 !_capturing &&
                                 (!lanConnected || !_frameError)
                             ? _captureNow

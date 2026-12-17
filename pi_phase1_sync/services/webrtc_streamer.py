@@ -103,6 +103,17 @@ if WEBRTC_AVAILABLE:
             self._last_array: Any = None
             self._last_format: str = 'bgr24'
             self._fallback_array = np.zeros((480, 640, 3), dtype=np.uint8)
+            if cv2 is not None:
+                cv2.putText(
+                    self._fallback_array,
+                    'USB CAMERA OFFLINE (/dev/video0)',
+                    (75, 245),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.85,
+                    (220, 220, 220),
+                    2,
+                    cv2.LINE_AA,
+                )
 
         def _candidate_paths(self) -> list[Path]:
             paths: list[Path] = []
@@ -279,6 +290,15 @@ class WebRTCManager:
             if pc.connectionState in ('disconnected', 'failed', 'closed'):
                 await self._close_session(session_id, delete_doc=True)
 
+        async def _connect_watchdog() -> None:
+            await asyncio.sleep(25.0)
+            if pc.connectionState != 'connected':
+                print(
+                    f'WebRTC session {session_id}: connect timeout (state={pc.connectionState})',
+                    flush=True,
+                )
+                await self._close_session(session_id, delete_doc=True)
+
         async def _max_duration_guard() -> None:
             await asyncio.sleep(self.max_duration_sec)
             await self._close_session(session_id, delete_doc=True)
@@ -318,6 +338,7 @@ class WebRTCManager:
                 timeout=15,
             )
             print(f'WebRTC session {session_id}: answer sent to viewer', flush=True)
+            asyncio.create_task(_connect_watchdog())
             asyncio.create_task(_max_duration_guard())
         except Exception as exc:
             print(f'WebRTC session {session_id} failed: {type(exc).__name__}', flush=True)

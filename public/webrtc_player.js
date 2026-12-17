@@ -51,6 +51,9 @@
         } catch (_) {}
       };
 
+      videoEl.onplaying = () => notify('connected');
+      videoEl.onloadeddata = () => notify('connected');
+
       pc.ontrack = (event) => {
         try {
           const stream =
@@ -115,6 +118,8 @@
       } catch (_) {}
       try {
         if (entry.videoEl) {
+          entry.videoEl.onplaying = null;
+          entry.videoEl.onloadeddata = null;
           entry.videoEl.srcObject = null;
         }
       } catch (_) {}

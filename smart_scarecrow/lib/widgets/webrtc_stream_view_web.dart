@@ -71,7 +71,7 @@ class _WebRtcVideoViewState extends State<_WebRtcVideoView> {
       _connectTimeout?.cancel();
       _connectTimeout = null;
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    scheduleMicrotask(() {
       if (!_disposed && mounted) {
         widget.onStateChanged(state);
       }
