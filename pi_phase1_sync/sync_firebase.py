@@ -127,6 +127,8 @@ def main():
     webrtc_watch = webrtc_query.on_snapshot(on_webrtc_snapshot)
 
     last_report_sync = 0.0
+    last_latest_mtime_ns = -1
+    latest_json_path = ROOT / 'live/latest.json'
     last_state_push = 0.0
     webrtc_status = 'ACTIVE (aiortc)' if webrtc_manager.available else 'STANDBY (install aiortc)'
     print(
@@ -137,7 +139,17 @@ def main():
     try:
         while True:
             now = time.monotonic()
-            if (now - last_report_sync) >= 30.0:
+            latest_changed = False
+            try:
+                if latest_json_path.is_file():
+                    mtime_ns = latest_json_path.stat().st_mtime_ns
+                    if mtime_ns != last_latest_mtime_ns:
+                        latest_changed = True
+                        last_latest_mtime_ns = mtime_ns
+            except OSError:
+                pass
+
+            if latest_changed or (now - last_report_sync) >= 30.0:
                 try:
                     status = sync_pending(ROOT, service.database)
                     for analysis_id in status['saved_ids']:

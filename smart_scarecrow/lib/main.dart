@@ -117,6 +117,46 @@ class MainNavigation extends StatefulWidget {
 
 class _MainNavigationState extends State<MainNavigation> {
   int currentIndex = 0;
+  String? _lastPestRoutedId;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = liveAnalysisService.value;
+    if (initial.isLive) {
+      _lastPestRoutedId = initial.analysisId;
+    }
+    liveAnalysisService.addListener(_onAnalysisUpdate);
+  }
+
+  @override
+  void dispose() {
+    liveAnalysisService.removeListener(_onAnalysisUpdate);
+    super.dispose();
+  }
+
+  void _onAnalysisUpdate() {
+    if (!mounted) return;
+    final latest = liveAnalysisService.value;
+    if (latest.isLive &&
+        latest.classification == 'PEST_INFESTED' &&
+        latest.analysisId != _lastPestRoutedId) {
+      final age = DateTime.now().difference(latest.analyzedAt).abs();
+      _lastPestRoutedId = latest.analysisId;
+      if (age < const Duration(minutes: 2) && currentIndex != 2) {
+        setState(() => currentIndex = 2);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Pest infestation detected! Opened Treatment tab.',
+            ),
+          ),
+        );
+        return;
+      }
+    }
+    setState(() {});
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -124,6 +164,11 @@ class _MainNavigationState extends State<MainNavigation> {
       for (var index = 0; index < 4; index++)
         CompactMonitoringScreen(tab: index),
     ];
+    final pestCount = liveAnalysisService.analysisHistory
+        .where((a) => a.isLive && a.classification == 'PEST_INFESTED')
+        .map((a) => a.analysisId)
+        .toSet()
+        .length;
 
     return Scaffold(
       body: IndexedStack(index: currentIndex, children: screens),
@@ -135,23 +180,31 @@ class _MainNavigationState extends State<MainNavigation> {
             selectedIndex: currentIndex,
             onDestinationSelected: (index) =>
                 setState(() => currentIndex = index),
-            destinations: const [
-              NavigationDestination(
+            destinations: [
+              const NavigationDestination(
                 icon: Icon(Icons.space_dashboard_outlined),
                 selectedIcon: Icon(Icons.space_dashboard_rounded),
                 label: 'Dashboard',
               ),
-              NavigationDestination(
+              const NavigationDestination(
                 icon: Icon(Icons.notifications_none_rounded),
                 selectedIcon: Icon(Icons.notifications_rounded),
                 label: 'Alerts',
               ),
               NavigationDestination(
-                icon: Icon(Icons.health_and_safety_outlined),
-                selectedIcon: Icon(Icons.health_and_safety),
+                icon: Badge.count(
+                  count: pestCount,
+                  isLabelVisible: pestCount > 0,
+                  child: const Icon(Icons.health_and_safety_outlined),
+                ),
+                selectedIcon: Badge.count(
+                  count: pestCount,
+                  isLabelVisible: pestCount > 0,
+                  child: const Icon(Icons.health_and_safety),
+                ),
                 label: 'Treatment',
               ),
-              NavigationDestination(
+              const NavigationDestination(
                 icon: Icon(Icons.history_outlined),
                 selectedIcon: Icon(Icons.history_rounded),
                 label: 'History',

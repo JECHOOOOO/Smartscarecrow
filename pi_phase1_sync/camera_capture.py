@@ -302,7 +302,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--heartbeat-seconds", type=float, default=5.0)
     parser.add_argument("--model-dir", type=Path, default=Path("models"))
     parser.add_argument("--capture-dir", type=Path, default=Path("test_images"))
-    parser.add_argument("--auto-capture-cooldown", type=float, default=25.0)
+    parser.add_argument("--auto-capture-cooldown", type=float, default=8.0)
     parser.add_argument("--no-detect", action="store_true")
     parser.add_argument("--once", action="store_true")
     return parser

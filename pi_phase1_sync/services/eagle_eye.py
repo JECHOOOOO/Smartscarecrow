@@ -18,8 +18,8 @@ VIEWER_HEARTBEAT_PATH = Path("/dev/shm/scarecrow_viewer_active")
 
 DEFAULT_EAGLE_EYE_MODEL = "gemini-3.1-flash-lite"
 DEFAULT_DAILY_LIMIT = 480
-DEFAULT_VIEWER_INTERVAL_SEC = 10.0
-DEFAULT_MOTION_ONLY_INTERVAL_SEC = 18.0
+DEFAULT_VIEWER_INTERVAL_SEC = 5.0
+DEFAULT_MOTION_ONLY_INTERVAL_SEC = 12.0
 
 EAGLE_EYE_PROMPT = (
     "You are a strict rice-field scarecrow vision detector. "

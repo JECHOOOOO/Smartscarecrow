@@ -43,19 +43,19 @@ The rice plants are predominantly green or naturally green-yellow, upright, cont
 Young or newly transplanted rice seedlings must also be classified as HEALTHY when they are green, upright, rooted, and arranged in normal planting rows. Visible standing water, wide spacing between young rows, short plant height, and exposed mud are normal early-growth features and are not evidence of pest infestation by themselves.
 
 PEST_INFESTED:
-The field contains visible abnormal crop damage such as irregular dead or brown patches, chewed leaves, holes, lesions, severe uneven discoloration, abnormal wilting, whiteheads, missing plants, visible insects, or damaged and irregularly flattened crops. Normal and uniform crop maturity must not be treated as pest infestation.
+The field contains visible abnormal crop damage such as irregular dead or brown dried patches, bare cracked mud or soil where crops died or failed, stunted/withered brown stalks next to greener rice sections, chewed leaves, holes, lesions, severe uneven discoloration, abnormal wilting, whiteheads, missing plants, visible insects, or patchy collapsed/flattened dead plants. Bare dead patches with cracked soil and withered brown stalks are crop damage (PEST_INFESTED), NEVER HARVESTING. Normal and uniform crop maturity must not be treated as pest infestation.
 
 HARVESTING:
-The rice is visibly harvest-ready, currently being harvested, or recently harvested. Evidence can include predominantly golden-yellow mature crops, full and bent grain heads, cut stalks, short stubble, cleared rows, bundled stalks, piles of cut rice, rice lying in organized rows, or a boundary between standing and harvested sections. A person or harvesting machine does not need to appear in the image.
+The rice is visibly harvest-ready, currently being harvested, or recently harvested. Evidence MUST show healthy, predominantly uniform golden-yellow mature grain panicles (full and bent heavy grain heads) OR clean, uniform mechanical/manual harvest cuts (neat cut rows, tied bundles, piles of harvested rice, or harvesting equipment) with NO dead/rotted brown patches and NO irregular bare cracked-soil dieback. A person or harvesting machine does not need to appear in the image.
 
 Important differentiation:
 
 - Predominantly green, upright and uncut rice means HEALTHY.
 - Young green rice seedlings in a flooded paddy, including sparse or widely spaced planting rows, mean HEALTHY when no specific damage is visible.
-- Predominantly golden-yellow mature rice with full and bent grain heads means HARVESTING.
-- Cut stalks, stubble, bundles, cleared rows or organized cut crops mean HARVESTING.
+- Predominantly uniform golden-yellow mature rice with full and bent grain heads means HARVESTING.
+- Clean uniform cut stalks, tied bundles, piles of harvested grain, or harvesting machinery mean HARVESTING.
 - Uniform golden maturity means HARVESTING, not PEST_INFESTED.
-- Irregular damaged patches surrounded by healthier crops mean PEST_INFESTED.
+- Irregular dead/brown dried patches, bare cracked mud/soil where crops died, or patchy brown withered stalks surrounded by greener rice mean PEST_INFESTED, NOT HARVESTING.
 - Use PEST_INFESTED only when at least one specific visible damage indicator is present. Do not infer infestation from plant age, short height, row spacing, standing water, exposed soil, image brightness, or normal variation alone.
 - Flattened rice alone does not automatically mean HARVESTING.
 - Do not invent pests, damage, harvesting activity, people or machinery.
