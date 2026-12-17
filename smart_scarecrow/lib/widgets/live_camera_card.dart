@@ -345,6 +345,15 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
               ? scoreOf('bird')
               : scoreOf('animal'));
 
+    final modelName = activeDetections['model']?.toString() ?? '';
+    final captureRes = activeDetections['capture_resolution']?.toString() ?? '';
+    final motionActive = activeDetections['motion_active'] == true;
+    final metaParts = <String>[
+      if (captureRes.isNotEmpty) captureRes,
+      if (modelName.isNotEmpty) modelName,
+      if (motionActive) 'ZOOM SCAN' else 'Motion Zoom',
+    ];
+
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Column(
@@ -354,14 +363,39 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
             children: [
               Icon(topIcon, size: 18, color: topColor),
               const SizedBox(width: 6),
-              Text(
-                'Realtime View: $topLabel • $topConf%',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w800,
-                  color: topColor,
+              Expanded(
+                child: Text(
+                  'Realtime View: $topLabel • $topConf%',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: topColor,
+                  ),
                 ),
               ),
+              if (metaParts.isNotEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: motionActive
+                        ? const Color(0xFF0E7490).withValues(alpha: 0.14)
+                        : const Color(0xFFF1F5F2),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    metaParts.join(' • '),
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: motionActive
+                          ? const Color(0xFF0E7490)
+                          : Colors.blueGrey.shade700,
+                    ),
+                  ),
+                ),
             ],
           ),
           const SizedBox(height: 8),

@@ -216,11 +216,24 @@ class UsbCameraReader:
         if not cap.isOpened():
             cap.release()
             return False
+        cap.set(self._cv2.CAP_PROP_FOURCC, self._cv2.VideoWriter_fourcc(*"MJPG"))
         cap.set(self._cv2.CAP_PROP_FRAME_WIDTH, self.width)
         cap.set(self._cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+        cap.set(self._cv2.CAP_PROP_FPS, self.fps)
         cap.set(self._cv2.CAP_PROP_BUFFERSIZE, 1)
         self._cap = cap
         return True
+
+    def resize_for_preview(self, frame: Any, preview_width: int, preview_height: int) -> Any:
+        if self._cv2 is None or frame is None:
+            return frame
+        h, w = frame.shape[:2]
+        if w <= preview_width and h <= preview_height:
+            return frame
+        scale = min(float(preview_width) / float(w), float(preview_height) / float(h))
+        new_w = max(2, int(round(w * scale)))
+        new_h = max(2, int(round(h * scale)))
+        return self._cv2.resize(frame, (new_w, new_h), interpolation=self._cv2.INTER_AREA)
 
     def read_bgr(self) -> Any | None:
         if self._cv2 is None:
@@ -270,10 +283,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--device", default=os.getenv("CAMERA_DEVICE", "/dev/video0"))
     parser.add_argument("--live-dir", type=Path, default=Path("live"))
     parser.add_argument("--frame-path", type=Path, default=None)
-    parser.add_argument("--width", type=int, default=640)
-    parser.add_argument("--height", type=int, default=480)
+    parser.add_argument("--width", type=int, default=1920)
+    parser.add_argument("--height", type=int, default=1080)
+    parser.add_argument("--preview-width", type=int, default=854)
+    parser.add_argument("--preview-height", type=int, default=480)
     parser.add_argument("--fps", type=int, default=15)
-    parser.add_argument("--quality", type=int, default=65)
+    parser.add_argument("--quality", type=int, default=68)
     parser.add_argument("--heartbeat-seconds", type=float, default=5.0)
     parser.add_argument("--model-dir", type=Path, default=Path("models"))
     parser.add_argument("--no-detect", action="store_true")
@@ -326,7 +341,8 @@ def main(argv: list[str] | None = None) -> int:
     shared_lock = threading.Lock()
     stop_event = threading.Event()
     latest_bgr: dict[str, Any] = {"frame": None}
-    cached_boxes: list[tuple[str, str, int, int, int, int, int]] = []
+    cached_boxes: list[dict[str, Any]] = []
+    cached_motion: list[tuple[float, float, float, float]] = []
     worker_thread: threading.Thread | None = None
 
     if detector is not None and detector.ready and reader._cv2 is not None and not args.once:
@@ -337,15 +353,20 @@ def main(argv: list[str] | None = None) -> int:
                 if frame_ref is None:
                     stop_event.wait(0.05)
                     continue
+                wait_s = 0.35
                 try:
                     frame_copy = frame_ref.copy()
                     boxes, summary = detector.detect_frame(frame_copy)
+                    motion_regions = list(detector.last_motion_regions)
                     with shared_lock:
                         cached_boxes[:] = boxes
+                        cached_motion[:] = motion_regions
                     atomic_write_json(detections_path, summary, mode=0o644)
+                    if summary.get("motion_active"):
+                        wait_s = 0.18
                 except Exception:
                     pass
-                stop_event.wait(0.35)
+                stop_event.wait(wait_s)
 
         worker_thread = threading.Thread(
             target=_detector_worker,
@@ -354,6 +375,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         worker_thread.start()
 
+    actual_res_label = f"{args.width}x{args.height}"
     try:
         while True:
             now_mono = time.monotonic()
@@ -361,6 +383,8 @@ def main(argv: list[str] | None = None) -> int:
                 bgr = reader.read_bgr()
                 online = bgr is not None
                 if online and bgr is not None:
+                    bh, bw = bgr.shape[:2]
+                    actual_res_label = f"{bw}x{bh}"
                     with shared_lock:
                         latest_bgr["frame"] = bgr
                     if (now_mono - last_write) >= min_write_period:
@@ -369,17 +393,26 @@ def main(argv: list[str] | None = None) -> int:
                             if raw_bytes is not None:
                                 atomic_write_bytes(raw_frame_path, raw_bytes, mode=0o644)
                                 last_raw_write = now_mono
+                        preview_bgr = reader.resize_for_preview(
+                            bgr, args.preview_width, args.preview_height
+                        )
                         if detector is not None and detector.ready:
                             if args.once:
                                 boxes_snapshot, summary = detector.detect_frame(bgr)
+                                motion_snapshot = list(detector.last_motion_regions)
                                 atomic_write_json(detections_path, summary, mode=0o644)
                             else:
                                 with shared_lock:
                                     boxes_snapshot = list(cached_boxes)
-                            annotated = detector.annotate_frame(bgr, boxes_snapshot)
+                                    motion_snapshot = list(cached_motion)
+                            annotated = detector.annotate_frame(
+                                preview_bgr,
+                                boxes_snapshot,
+                                motion_regions=motion_snapshot,
+                            )
                             output_frame = reader.encode_bgr(annotated)
                         else:
-                            output_frame = reader.encode_bgr(bgr)
+                            output_frame = reader.encode_bgr(preview_bgr)
                         if output_frame is not None:
                             atomic_write_bytes(frame_path, output_frame, mode=0o644)
                             last_write = now_mono
@@ -410,7 +443,12 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 if online != last_online:
                     state = "ONLINE" if online else "OFFLINE"
-                    print(f"USB camera status: {state} ({args.device})", flush=True)
+                    detail = (
+                        f"{args.device}, {actual_res_label} -> preview {args.preview_width}x{args.preview_height}"
+                        if online
+                        else args.device
+                    )
+                    print(f"USB camera status: {state} ({detail})", flush=True)
                 last_online = online
                 last_heartbeat = now_mono
 
