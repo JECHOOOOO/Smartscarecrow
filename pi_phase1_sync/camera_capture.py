@@ -494,6 +494,8 @@ def main(argv: list[str] | None = None) -> int:
             last_eagle_thumb: Any = None
             last_captured_thumb: Any = None
             last_auto_capture_mono = 0.0
+            was_moving = False
+            needs_settle_scan = False
             while not stop_event.is_set():
                 with shared_lock:
                     frame_ref = latest_bgr["frame"]
@@ -503,6 +505,13 @@ def main(argv: list[str] | None = None) -> int:
                         for b in cached_local_boxes
                     )
                 viewer_flag = is_viewer_active()
+                if motion_flag:
+                    was_moving = True
+                elif was_moving:
+                    # Hand/paper just stopped moving -> force a crisp settled scan!
+                    was_moving = False
+                    needs_settle_scan = True
+
                 if frame_ref is not None:
                     try:
                         frame_copy = frame_ref.copy()
@@ -510,13 +519,13 @@ def main(argv: list[str] | None = None) -> int:
                         curr_thumb = reader._cv2.cvtColor(
                             small, reader._cv2.COLOR_BGR2GRAY
                         )
-                        scene_changed = frame_changed_significantly(
+                        scene_changed = needs_settle_scan or frame_changed_significantly(
                             last_eagle_thumb, curr_thumb
                         )
                         if eagle_eye.should_run(
                             viewer_active=viewer_flag,
-                            motion_active=motion_flag,
-                            local_has_animal=local_has_animal,
+                            motion_active=motion_flag or needs_settle_scan,
+                            local_has_animal=False if viewer_flag else local_has_animal,
                             scene_changed=scene_changed,
                         ):
                             resized = reader.resize_for_preview(frame_copy, 1024, 576)
@@ -527,6 +536,7 @@ def main(argv: list[str] | None = None) -> int:
                             )
                             if ok_enc:
                                 last_eagle_thumb = curr_thumb
+                                needs_settle_scan = False
                                 result = eagle_eye.detect_jpeg_full(buf.tobytes())
                                 now_m = time.monotonic()
                                 field_det = bool(result.get("field_detected", False))
@@ -539,6 +549,10 @@ def main(argv: list[str] | None = None) -> int:
                                     field_state["confidence"] = field_conf
                                     field_state["box_norm"] = field_box
 
+                                if not field_det:
+                                    # Paper lowered / back to room -> immediately ready for next photo!
+                                    last_captured_thumb = None
+
                                 # Option B: Auto-capture newly flashed real/printed rice-field photo for 1st API
                                 if (
                                     field_det
@@ -547,7 +561,8 @@ def main(argv: list[str] | None = None) -> int:
                                     and frame_changed_significantly(
                                         last_captured_thumb,
                                         curr_thumb,
-                                        min_mean_diff=10.0,
+                                        min_mean_diff=4.5,
+                                        min_p90_diff=14.0,
                                     )
                                 ):
                                     save_img = frame_copy
@@ -588,7 +603,7 @@ def main(argv: list[str] | None = None) -> int:
                                 _publish_fused_detections()
                     except Exception:
                         pass
-                stop_event.wait(0.8)
+                stop_event.wait(0.4)
 
         eagle_thread = threading.Thread(
             target=_eagle_eye_worker,

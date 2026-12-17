@@ -165,3 +165,18 @@ def test_parse_eagle_eye_full_response_distinguishes_indoor_vs_printed_rice_fiel
     assert summary_field["top_confidence"] == 94
     assert summary_field["scores"]["field"] == 94
     assert summary_field["auto_captured"] is True
+
+
+def test_frame_changed_significantly_detects_local_25pct_photo_swap() -> None:
+    try:
+        import numpy as np  # type: ignore
+    except ImportError:
+        return
+    from services.eagle_eye import frame_changed_significantly
+
+    bg = np.full((36, 64), 120, dtype=np.uint8)
+    # Swap only a ~20% region in the center by +25 intensity (global mean diff = ~5.0, p90 >= 25)
+    swapped = bg.copy()
+    swapped[10:26, 20:48] = 145
+    assert frame_changed_significantly(bg, swapped) is True
+    assert frame_changed_significantly(bg, bg.copy()) is False

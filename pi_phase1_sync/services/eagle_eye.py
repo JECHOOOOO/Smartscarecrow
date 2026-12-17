@@ -264,9 +264,10 @@ def frame_changed_significantly(
     prev_thumb: Any,
     curr_thumb: Any,
     *,
-    min_mean_diff: float = 7.5,
+    min_mean_diff: float = 3.5,
+    min_p90_diff: float = 12.0,
 ) -> bool:
-    """Return True if the 64x36 grayscale thumbnail changed enough to justify a new API scan."""
+    """Return True if the 64x36 grayscale thumbnail changed globally or in a local 10%+ region."""
     if prev_thumb is None or curr_thumb is None:
         return True
     try:
@@ -275,7 +276,10 @@ def frame_changed_significantly(
         diff = np.abs(
             curr_thumb.astype(np.float32) - prev_thumb.astype(np.float32)
         )
-        return float(np.mean(diff)) >= min_mean_diff
+        return (
+            float(np.mean(diff)) >= min_mean_diff
+            or float(np.percentile(diff, 90)) >= min_p90_diff
+        )
     except Exception:
         return True
 
@@ -441,7 +445,7 @@ class GeminiEagleEyeDetector:
                     600.0 if "day" in msg or "daily" in msg else 60.0
                 )
             else:
-                self.backoff_until_mono = time.monotonic() + 30.0
+                self.backoff_until_mono = time.monotonic() + 6.0
             print(
                 f"Eagle-Eye ({self.model}) transient backoff: {type(exc).__name__}",
                 flush=True,

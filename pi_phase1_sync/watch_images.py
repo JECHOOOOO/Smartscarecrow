@@ -113,6 +113,58 @@ def run_analysis(image_path: Path) -> tuple[int, str]:
     return completed.returncode, output
 
 
+def build_warm_runner(logger: logging.Logger) -> Runner:
+    """Create a persistent in-process Gemini runner to avoid ~12s Pi cold-start subprocess overhead."""
+    try:
+        from config import Settings
+        from services.gemini_service import GeminiError, GeminiService
+        from services.image_service import ImageValidationError, validate_image
+        from services.live_publisher import LivePublishError, publish_live_result
+
+        settings = Settings.from_env(require_gemini=True, require_firebase=False)
+        gemini = GeminiService(
+            settings.gemini_api_key,
+            settings.gemini_model,
+            timeout_seconds=settings.gemini_timeout_seconds,
+        )
+        logger.info("Warm in-process Gemini runner ready (model=%s).", settings.gemini_model)
+
+        def _warm_run(image_path: Path) -> tuple[int, str]:
+            try:
+                image = validate_image(
+                    image_path,
+                    max_bytes=settings.max_image_bytes,
+                    max_dimension=settings.max_image_dimension,
+                    max_pixels=settings.max_image_pixels,
+                )
+                analysis = gemini.analyze(image)
+                live_payload = publish_live_result(
+                    PROJECT_ROOT / "live",
+                    image=image,
+                    analysis=analysis,
+                    zone="UNASSIGNED",
+                    camera_angle=-1,
+                    device_id=settings.device_id,
+                )
+                lines = [
+                    f"Classification: {analysis['classification']} ({analysis['confidence']}%)",
+                    f"Live mobile result: {live_payload['analysis_id']}",
+                ]
+                return 0, "\n".join(lines)
+            except (ImageValidationError, GeminiError, LivePublishError) as exc:
+                return 2, f"ERROR: {exc}"
+            except Exception as exc:
+                return 2, f"ERROR: {type(exc).__name__}: {exc}"
+
+        return _warm_run
+    except Exception as exc:
+        logger.warning(
+            "Falling back to subprocess runner (warm init skipped: %s).",
+            type(exc).__name__,
+        )
+        return run_analysis
+
+
 def initialize_existing(directory: Path, state: dict) -> None:
     for image in discover_images(directory):
         state["files"][image.name] = {
@@ -126,7 +178,7 @@ def process_once(
     state_path: Path,
     *,
     daily_limit: int,
-    minimum_age_seconds: float = 2.0,
+    minimum_age_seconds: float = 0.4,
     runner: Runner = run_analysis,
     logger: logging.Logger | None = None,
 ) -> list[tuple[str, str]]:
@@ -241,7 +293,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--directory", type=Path, default=PROJECT_ROOT / "test_images")
     parser.add_argument("--state", type=Path, default=PROJECT_ROOT / "logs/image_watcher_state.json")
     parser.add_argument("--log", type=Path, default=PROJECT_ROOT / "logs/image_watcher.log")
-    parser.add_argument("--interval", type=float, default=2.0)
+    parser.add_argument("--interval", type=float, default=0.8)
     parser.add_argument("--daily-limit", type=int, default=200)
     parser.add_argument("--once", action="store_true")
     return parser
@@ -258,6 +310,7 @@ def main() -> int:
         return 2
     state_path = args.state.expanduser().resolve()
     logger = configure_logging(args.log.expanduser().resolve())
+    active_runner = build_warm_runner(logger)
     logger.info(
         "Image watcher started: folder=%s interval=%.1fs daily_limit=%d",
         directory,
@@ -270,7 +323,7 @@ def main() -> int:
                 directory,
                 state_path,
                 daily_limit=args.daily_limit,
-                runner=run_analysis,
+                runner=active_runner,
                 logger=logger,
             )
         except Exception:
