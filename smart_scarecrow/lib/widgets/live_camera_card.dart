@@ -352,9 +352,11 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
     final modelName = activeDetections['model']?.toString() ?? '';
     final captureRes = activeDetections['capture_resolution']?.toString() ?? '';
     final motionActive = activeDetections['motion_active'] == true;
+    final eagleEyeActive = activeDetections['eagle_eye_active'] == true;
     final metaParts = <String>[
       if (captureRes.isNotEmpty) captureRes,
-      if (modelName.isNotEmpty) modelName,
+      if (modelName.isNotEmpty)
+        eagleEyeActive ? '$modelName + Eagle-Eye' : modelName,
       if (motionActive) 'ZOOM SCAN' else 'Motion Zoom',
     ];
 

@@ -1,0 +1,116 @@
+"""Unit tests for Gemini 3.1 Flash-Lite Eagle-Eye response parsing, budgeting, and box fusion."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from services.detector import merge_detection_boxes
+from services.eagle_eye import GeminiEagleEyeDetector, parse_eagle_eye_response
+
+
+def test_parse_eagle_eye_response_handles_fenced_json_and_strict_rules() -> None:
+    raw = """```json
+    {
+      "detections": [
+        {"category": "ANIMALS/BIRDS", "label": "parrot", "confidence": 92, "box_2d": [540, 160, 680, 260]},
+        {"category": "HUMAN", "label": "hand", "confidence": 78, "box_2d": [520, 10, 700, 280]},
+        {"category": "OBJECT", "label": "phone", "confidence": 99, "box_2d": [500, 140, 700, 280]},
+        {"category": "ANIMALS/BIRDS", "label": "bird", "confidence": 20, "box_2d": [100, 100, 200, 200]}
+      ]
+    }
+    ```"""
+    boxes = parse_eagle_eye_response(raw)
+    assert len(boxes) == 2
+    assert boxes[0]["category"] == "ANIMALS/BIRDS"
+    assert boxes[0]["confidence"] == 92
+    assert boxes[0]["from_eagle_eye"] is True
+    assert abs(boxes[0]["nx1"] - 0.16) < 1e-6
+    assert abs(boxes[0]["ny1"] - 0.54) < 1e-6
+    assert abs(boxes[0]["nx2"] - 0.26) < 1e-6
+    assert abs(boxes[0]["ny2"] - 0.68) < 1e-6
+    assert boxes[1]["category"] == "HUMAN"
+    assert boxes[1]["confidence"] == 78
+
+    assert parse_eagle_eye_response("not json") == []
+    assert parse_eagle_eye_response("") == []
+
+
+def test_eagle_eye_should_run_enforces_smart_trigger_cooldown_and_daily_cap() -> None:
+    det = GeminiEagleEyeDetector(
+        api_key="test",
+        model="gemini-3.1-flash-lite",
+        daily_limit=2,
+        viewer_interval_sec=4.8,
+        motion_interval_sec=8.0,
+        client=object(),
+    )
+    t0 = 100.0
+    day1 = datetime(2026, 12, 17, 12, 0, 0, tzinfo=timezone.utc)
+
+    # Idle (no viewer, no motion) -> never runs
+    assert det.should_run(viewer_active=False, motion_active=False, now_mono=t0, now_utc=day1) is False
+
+    # Viewer active -> runs
+    assert det.should_run(viewer_active=True, motion_active=False, now_mono=t0, now_utc=day1) is True
+    det.last_call_mono = t0
+    det.calls_today = 1
+
+    # Too soon (< 4.8s) -> blocked
+    assert det.should_run(viewer_active=True, motion_active=True, now_mono=t0 + 2.0, now_utc=day1) is False
+
+    # After 5.0s -> allowed when viewer active, still blocked for motion-only (< 8.0s)
+    assert det.should_run(viewer_active=False, motion_active=True, now_mono=t0 + 5.0, now_utc=day1) is False
+    assert det.should_run(viewer_active=True, motion_active=False, now_mono=t0 + 5.0, now_utc=day1) is True
+
+    # Hit daily cap -> blocked until next UTC day
+    det.calls_today = 2
+    assert det.should_run(viewer_active=True, motion_active=True, now_mono=t0 + 20.0, now_utc=day1) is False
+
+    day2 = day1 + timedelta(days=1)
+    assert det.should_run(viewer_active=True, motion_active=False, now_mono=t0 + 20.0, now_utc=day2) is True
+    assert det.calls_today == 0
+
+
+def test_merge_detection_boxes_fuses_yolo_and_eagle_eye_cleanly() -> None:
+    yolo_boxes = [
+        {
+            "category": "HUMAN",
+            "label": "person",
+            "confidence": 65,
+            "nx1": 0.02,
+            "ny1": 0.50,
+            "nx2": 0.28,
+            "ny2": 0.72,
+            "from_zoom": False,
+        }
+    ]
+    eagle_boxes = [
+        {
+            "category": "HUMAN",
+            "label": "person",
+            "confidence": 82,
+            "nx1": 0.02,
+            "ny1": 0.50,
+            "nx2": 0.28,
+            "ny2": 0.72,
+            "from_zoom": False,
+            "from_eagle_eye": True,
+        },
+        {
+            "category": "ANIMALS/BIRDS",
+            "label": "bird",
+            "confidence": 94,
+            "nx1": 0.16,
+            "ny1": 0.54,
+            "nx2": 0.25,
+            "ny2": 0.67,
+            "from_zoom": False,
+            "from_eagle_eye": True,
+        },
+    ]
+    merged = merge_detection_boxes(yolo_boxes, eagle_boxes)
+    assert len(merged) == 2
+    assert merged[0]["category"] == "ANIMALS/BIRDS"
+    assert merged[0]["confidence"] == 94
+    assert merged[1]["category"] == "HUMAN"
+    assert merged[1]["confidence"] == 82

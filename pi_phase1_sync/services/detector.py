@@ -96,6 +96,9 @@ def summarize_detections(
     capture_resolution: str | None = None,
     motion_active: bool | None = None,
     zoom_crops: int | None = None,
+    eagle_eye_active: bool | None = None,
+    eagle_eye_model: str | None = None,
+    eagle_eye_calls_today: int | None = None,
 ) -> dict[str, Any]:
     """Summarize raw detections strictly into Human, Animals/Birds, and Field percentages."""
     scores = {"human": 0, "animals_birds": 0, "field": 0}
@@ -118,6 +121,8 @@ def summarize_detections(
         }
         if item.get("from_zoom"):
             entry["from_zoom"] = True
+        if item.get("from_eagle_eye"):
+            entry["from_eagle_eye"] = True
         filtered.append(entry)
 
     filtered.sort(key=lambda obj: obj["confidence"], reverse=True)
@@ -153,6 +158,12 @@ def summarize_detections(
         payload["motion_active"] = bool(motion_active)
     if zoom_crops is not None:
         payload["zoom_crops"] = int(zoom_crops)
+    if eagle_eye_active is not None:
+        payload["eagle_eye_active"] = bool(eagle_eye_active)
+    if eagle_eye_model is not None:
+        payload["eagle_eye_model"] = eagle_eye_model
+    if eagle_eye_calls_today is not None:
+        payload["eagle_eye_calls_today"] = int(eagle_eye_calls_today)
     return payload
 
 
@@ -438,6 +449,76 @@ def _iou_norm(
     return inter / union if union > 0.0 else 0.0
 
 
+def merge_detection_boxes(
+    local_boxes: list[dict[str, Any]],
+    eagle_boxes: list[dict[str, Any]],
+    *,
+    max_boxes: int = 4,
+) -> list[dict[str, Any]]:
+    """Fuse local YOLOv8n boxes with Gemini Eagle-Eye boxes via per-category IoU NMS."""
+    combined = list(local_boxes) + list(eagle_boxes)
+    combined.sort(key=lambda item: int(round(float(item.get("confidence", 0)))), reverse=True)
+    kept: list[dict[str, Any]] = []
+    for cand in combined:
+        c_box = (
+            float(cand["nx1"]),
+            float(cand["ny1"]),
+            float(cand["nx2"]),
+            float(cand["ny2"]),
+        )
+        c_cat = cand.get("category")
+        if any(
+            k.get("category") == c_cat
+            and _iou_norm(
+                c_box,
+                (float(k["nx1"]), float(k["ny1"]), float(k["nx2"]), float(k["ny2"])),
+            )
+            > 0.45
+            for k in kept
+        ):
+            continue
+        kept.append(cand)
+        if len(kept) >= max_boxes:
+            break
+    return kept
+
+
+def _extract_phone_crops_from_yolo(
+    raw_output: Any,
+    *,
+    scale: float,
+    pad_x: int,
+    pad_y: int,
+    img_w: int,
+    img_h: int,
+    threshold: float = 0.35,
+) -> list[tuple[int, int, int, int]]:
+    """Quietly locate cell phone screens (COCO 67) for tight local zoom (never emitted as a class)."""
+    import numpy as np  # type: ignore
+
+    arr = np.asarray(raw_output)
+    if arr.ndim == 3:
+        arr = arr[0]
+    if arr.ndim != 2:
+        return []
+    if arr.shape[0] in (84, 85) and arr.shape[1] > arr.shape[0]:
+        arr = arr.T
+    if arr.shape[1] < 4 + 68:
+        return []
+    phone_scores = arr[:, 4 + 67]
+    best_idx = int(np.argmax(phone_scores))
+    if float(phone_scores[best_idx]) < threshold:
+        return []
+    cx, cy, bw, bh = (float(arr[best_idx, k]) for k in range(4))
+    x1 = max(0, min(img_w - 1, int(round((cx - bw / 2.0 - pad_x) / scale))))
+    y1 = max(0, min(img_h - 1, int(round((cy - bh / 2.0 - pad_y) / scale))))
+    x2 = max(x1 + 1, min(img_w, int(round((cx + bw / 2.0 - pad_x) / scale))))
+    y2 = max(y1 + 1, min(img_h, int(round((cy + bh / 2.0 - pad_y) / scale))))
+    if (x2 - x1) < 40 or (y2 - y1) < 40:
+        return []
+    return [(x1, y1, x2, y2)]
+
+
 class RealtimeDetector:
     """Runs strict 3-rule YOLOv8n ONNX (or MobileNet-SSD fallback) with 1080p Motion Auto-Zoom."""
 
@@ -466,6 +547,7 @@ class RealtimeDetector:
         self._prev_full_ts: float = 0.0
         self._prev_zoom_boxes: list[dict[str, Any]] = []
         self._prev_zoom_ts: float = 0.0
+        self._last_phone_crops: list[tuple[int, int, int, int]] = []
         self._load()
 
     def _load(self) -> None:
@@ -573,6 +655,16 @@ class RealtimeDetector:
                 self._net.setInput(blob)
                 raw_out = self._net.forward()
 
+            if not is_zoom_crop:
+                self._last_phone_crops = _extract_phone_crops_from_yolo(
+                    raw_out,
+                    scale=scale,
+                    pad_x=pad_x,
+                    pad_y=pad_y,
+                    img_w=w,
+                    img_h=h,
+                )
+
             return parse_yolo_output(
                 raw_out,
                 scale=scale,
@@ -650,10 +742,15 @@ class RealtimeDetector:
         motion_active = len(motion_norm) > 0
 
         # Single-pass alternating schedule (~220ms/update instead of running both back-to-back)
-        run_zoom = bool(zoom_crops) and (self._cycle_count % 2 == 1)
+        active_zoom_crops = (
+            zoom_crops[:1]
+            if zoom_crops
+            else getattr(self, "_last_phone_crops", [])[:1]
+        )
+        run_zoom = bool(active_zoom_crops) and (self._cycle_count % 2 == 1)
         if run_zoom:
             fresh_zoom: list[dict[str, Any]] = []
-            for cx1, cy1, cx2, cy2 in zoom_crops[:1]:
+            for cx1, cy1, cx2, cy2 in active_zoom_crops:
                 crop = frame[cy1:cy2, cx1:cx2]
                 if crop.size == 0:
                     continue
@@ -800,6 +897,7 @@ class RealtimeDetector:
             category = str(item["category"])
             pct = int(item["confidence"])
             from_zoom = bool(item.get("from_zoom", False))
+            from_eagle = bool(item.get("from_eagle_eye", False))
             x1 = max(0, min(w - 1, int(round(float(item["nx1"]) * w))))
             y1 = max(0, min(h - 1, int(round(float(item["ny1"]) * h))))
             x2 = max(x1 + 1, min(w - 1, int(round(float(item["nx2"]) * w))))
@@ -817,7 +915,12 @@ class RealtimeDetector:
             self._cv2.line(annotated, (x2, y2), (x2 - corner, y2), color, 3)
             self._cv2.line(annotated, (x2, y2), (x2, y2 - corner), color, 3)
 
-            text = f"{category} {pct}% ZOOM" if from_zoom else f"{category} {pct}%"
+            if from_eagle:
+                text = f"{category} {pct}% AI"
+            elif from_zoom:
+                text = f"{category} {pct}% ZOOM"
+            else:
+                text = f"{category} {pct}%"
             (tw, th), _ = self._cv2.getTextSize(
                 text, self._cv2.FONT_HERSHEY_SIMPLEX, 0.50, 1
             )

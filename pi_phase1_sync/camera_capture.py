@@ -13,7 +13,12 @@ import threading
 import time
 from typing import Any
 
-from services.detector import RealtimeDetector
+from services.detector import (
+    RealtimeDetector,
+    merge_detection_boxes,
+    summarize_detections,
+)
+from services.eagle_eye import GeminiEagleEyeDetector, is_viewer_active
 
 
 def atomic_write_bytes(path: Path, data: bytes, mode: int = 0o644) -> None:
@@ -319,6 +324,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.no_detect
         else RealtimeDetector(args.model_dir.expanduser().resolve())
     )
+    eagle_eye = (
+        None
+        if args.no_detect
+        else GeminiEagleEyeDetector.from_project_root(Path(__file__).resolve().parent)
+    )
     min_write_period = 1.0 / max(1, args.fps)
 
     last_write = 0.0
@@ -329,12 +339,20 @@ def main(argv: list[str] | None = None) -> int:
     detector_state = (
         "disabled"
         if detector is None
-        else f"ready ({detector.status_message}, async ~3 Hz)"
+        else f"ready ({detector.status_message}, async ~3-5 Hz)"
         if detector.ready
         else f"standby ({detector.status_message})"
     )
+    eagle_state = (
+        "disabled"
+        if eagle_eye is None
+        else f"ready ({eagle_eye.status_message})"
+        if eagle_eye.enabled
+        else f"standby ({eagle_eye.status_message})"
+    )
     print(
-        f"Smart Scarecrow USB camera daemon started: device={args.device} fps={args.fps} detector={detector_state} -> {frame_path}",
+        f"Smart Scarecrow USB camera daemon started: device={args.device} fps={args.fps} "
+        f"detector={detector_state} eagle_eye={eagle_state} -> {frame_path}",
         flush=True,
     )
 
@@ -342,8 +360,69 @@ def main(argv: list[str] | None = None) -> int:
     stop_event = threading.Event()
     latest_bgr: dict[str, Any] = {"frame": None}
     cached_boxes: list[dict[str, Any]] = []
+    cached_local_boxes: list[dict[str, Any]] = []
+    cached_eagle_boxes: list[dict[str, Any]] = []
+    cached_eagle_ts: dict[str, float] = {"ts": 0.0}
     cached_motion: list[tuple[float, float, float, float]] = []
+    latest_meta: dict[str, Any] = {
+        "motion_active": False,
+        "zoom_crops": 0,
+        "capture_resolution": f"{args.width}x{args.height}",
+    }
     worker_thread: threading.Thread | None = None
+    eagle_thread: threading.Thread | None = None
+
+    def _publish_fused_detections() -> None:
+        now_m = time.monotonic()
+        with shared_lock:
+            local_snap = list(cached_local_boxes)
+            eagle_fresh = (
+                list(cached_eagle_boxes)
+                if (now_m - cached_eagle_ts["ts"]) <= 7.5
+                else []
+            )
+            eagle_active_now = bool(
+                eagle_eye is not None
+                and eagle_eye.enabled
+                and (now_m - cached_eagle_ts["ts"]) <= 7.5
+                and cached_eagle_ts["ts"] > 0.0
+            )
+            meta_snap = dict(latest_meta)
+            fused = merge_detection_boxes(local_snap, eagle_fresh)
+            cached_boxes[:] = fused
+
+        raw_objects = [
+            {
+                "label": item["label"],
+                "confidence": item["confidence"],
+                "from_zoom": item.get("from_zoom", False),
+                "from_eagle_eye": item.get("from_eagle_eye", False),
+            }
+            for item in fused
+        ]
+        summary = summarize_detections(
+            raw_objects,
+            detector_ready=True,
+            status_message=(
+                f"{detector.status_message} + Eagle-Eye"
+                if eagle_active_now and detector is not None
+                else (detector.status_message if detector is not None else "Active")
+            ),
+            model_name=detector.model_name if detector is not None else None,
+            capture_resolution=str(meta_snap.get("capture_resolution", "")),
+            motion_active=bool(meta_snap.get("motion_active", False)),
+            zoom_crops=int(meta_snap.get("zoom_crops", 0)),
+            eagle_eye_active=eagle_active_now,
+            eagle_eye_model=(
+                eagle_eye.model if eagle_eye is not None and eagle_eye.enabled else None
+            ),
+            eagle_eye_calls_today=(
+                eagle_eye.calls_today
+                if eagle_eye is not None and eagle_eye.enabled
+                else None
+            ),
+        )
+        atomic_write_json(detections_path, summary, mode=0o644)
 
     if detector is not None and detector.ready and reader._cv2 is not None and not args.once:
         def _detector_worker() -> None:
@@ -359,9 +438,17 @@ def main(argv: list[str] | None = None) -> int:
                     boxes, summary = detector.detect_frame(frame_copy)
                     motion_regions = list(detector.last_motion_regions)
                     with shared_lock:
-                        cached_boxes[:] = boxes
+                        cached_local_boxes[:] = boxes
                         cached_motion[:] = motion_regions
-                    atomic_write_json(detections_path, summary, mode=0o644)
+                        latest_meta["motion_active"] = bool(
+                            summary.get("motion_active", False)
+                        )
+                        latest_meta["zoom_crops"] = int(summary.get("zoom_crops", 0))
+                        if summary.get("capture_resolution"):
+                            latest_meta["capture_resolution"] = summary[
+                                "capture_resolution"
+                            ]
+                    _publish_fused_detections()
                     if summary.get("motion_active"):
                         wait_s = 0.04
                 except Exception:
@@ -374,6 +461,42 @@ def main(argv: list[str] | None = None) -> int:
             daemon=True,
         )
         worker_thread.start()
+
+    if eagle_eye is not None and eagle_eye.enabled and reader._cv2 is not None and not args.once:
+        def _eagle_eye_worker() -> None:
+            while not stop_event.is_set():
+                with shared_lock:
+                    frame_ref = latest_bgr["frame"]
+                    motion_flag = bool(latest_meta.get("motion_active", False))
+                viewer_flag = is_viewer_active()
+                if frame_ref is not None and eagle_eye.should_run(
+                    viewer_active=viewer_flag,
+                    motion_active=motion_flag,
+                ):
+                    try:
+                        frame_copy = frame_ref.copy()
+                        resized = reader.resize_for_preview(frame_copy, 1024, 576)
+                        ok_enc, buf = reader._cv2.imencode(
+                            ".jpg",
+                            resized,
+                            [int(reader._cv2.IMWRITE_JPEG_QUALITY), 78],
+                        )
+                        if ok_enc:
+                            eagle_boxes = eagle_eye.detect_jpeg(buf.tobytes())
+                            with shared_lock:
+                                cached_eagle_boxes[:] = eagle_boxes
+                                cached_eagle_ts["ts"] = time.monotonic()
+                            _publish_fused_detections()
+                    except Exception:
+                        pass
+                stop_event.wait(0.5)
+
+        eagle_thread = threading.Thread(
+            target=_eagle_eye_worker,
+            name="scarecrow-eagle-eye",
+            daemon=True,
+        )
+        eagle_thread.start()
 
     actual_res_label = f"{args.width}x{args.height}"
     try:
@@ -463,6 +586,8 @@ def main(argv: list[str] | None = None) -> int:
         stop_event.set()
         if worker_thread is not None:
             worker_thread.join(timeout=2.0)
+        if eagle_thread is not None:
+            eagle_thread.join(timeout=2.0)
         reader.close()
 
 

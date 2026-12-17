@@ -357,7 +357,7 @@ class _LiveCameraFullscreenPageState extends State<LiveCameraFullscreenPage> {
           const SizedBox(width: 6),
           Flexible(
             child: Text(
-              '$topLabel $topConf%  •  H ${scoreOf('human')}%  A/B $animalsBirds%  F ${scoreOf('field')}%${active['motion_active'] == true ? '  •  ZOOM' : ''}',
+              '$topLabel $topConf%  •  H ${scoreOf('human')}%  A/B $animalsBirds%  F ${scoreOf('field')}%${active['eagle_eye_active'] == true ? '  •  AI' : (active['motion_active'] == true ? '  •  ZOOM' : '')}',
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 color: Colors.white,

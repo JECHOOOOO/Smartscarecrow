@@ -11,6 +11,7 @@ import time
 from typing import Any
 
 from firebase_admin import firestore
+from services.eagle_eye import touch_viewer_active
 
 DEFAULT_STUN_URLS = [
     'stun:stun.l.google.com:19302',
@@ -102,6 +103,7 @@ if WEBRTC_AVAILABLE:
             self._last_cache_key: tuple[str, int] | None = None
             self._last_array: Any = None
             self._last_format: str = 'bgr24'
+            self._last_viewer_touch: float = 0.0
             self._fallback_array = np.zeros((480, 640, 3), dtype=np.uint8)
             if cv2 is not None:
                 cv2.putText(
@@ -162,6 +164,10 @@ if WEBRTC_AVAILABLE:
                     await asyncio.sleep(wait)
                 else:
                     self._next_frame_mono = time.monotonic()
+
+            if (now - self._last_viewer_touch) >= 2.0:
+                touch_viewer_active()
+                self._last_viewer_touch = now
 
             array, fmt = self._load_latest_array()
             video_frame = VideoFrame.from_ndarray(array, format=fmt)
@@ -277,6 +283,7 @@ class WebRTCManager:
         for sid in oldest_ids:
             await self._close_session(sid, delete_doc=True)
 
+        touch_viewer_active()
         config = RTCConfiguration(iceServers=[RTCIceServer(urls=DEFAULT_STUN_URLS)])
         pc = RTCPeerConnection(configuration=config)
         track = ScarecrowVideoTrack(self.project_root, target_fps=12, frame_path=self.frame_path)

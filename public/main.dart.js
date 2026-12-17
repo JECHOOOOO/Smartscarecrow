@@ -94071,7 +94071,8 @@ s=A.em(s.b,j,d,16)
 h=A.k(p)
 g=A.k(l.$1("human"))
 f=A.k(l.$1("field"))
-e=J.d(r.h(0,"motion_active"),!0)?"  \u2022  ZOOM":""
+if(J.d(r.h(0,"eagle_eye_active"),!0))e="  \u2022  AI"
+else e=J.d(r.h(0,"motion_active"),!0)?"  \u2022  ZOOM":""
 return A.fJ(d,A.fv(A.b([s,B.lW,new A.lu(1,B.eR,A.b0(q+" "+h+"%  \u2022  H "+g+"%  A/B "+A.k(k)+"%  F "+f+"%"+e,d,d,B.aQ,d,B.Vp,d,d),d)],t.p),B.O,B.C,B.b4,0),B.t,new A.dd(o,d,i,n,d,d,B.ap),d,d,d,B.GY,d)},
 J(a6){var s,r,q,p,o,n,m,l,k,j,i,h,g,f=this,e=null,d="CAMERA OFFLINE",c=$.ck(),b=c.as,a=c.ay,a0=!b,a1=!a0||a,a2=c.grz(),a3=a1&&c.fr.am("camera_online")&&!a2,a4=a0&&a&&!a3&&f.at&&f.ax==="connected",a5=!1
 if(a0)if(a){if(!a3)if(f.at){s=f.ax
@@ -95165,15 +95166,15 @@ if(p.at&&!p.ch&&p.ax!=="failed"){l=A.i_(B.bn,A.b([r,A.aNc(new A.cb("card-webrtc-
 return l}return r}if(p.z)return B.a02
 q=A.aNb("cover",new A.ato(p),a.ZQ(p.w))
 return q},
-a82(a0){var s,r,q,p,o,n,m,l,k,j,i,h,g,f,e,d,c,b=null,a="animals_birds"
-if(!a0)return B.ah
+a82(a1){var s,r,q,p,o,n,m,l,k,j,i,h,g,f,e,d,c,b,a=null,a0="animals_birds"
+if(!a1)return B.ah
 s=this.CW
 r=s.gbi(s)?this.CW:$.ck().ok
 if(r.ga5(r))return B.Pn
 if(!J.d(r.h(0,"detector_ready"),!0)){s=r.h(0,"status_message")
-q=s==null?b:J.bg(s)
-return new A.bn(B.oe,A.b0("Realtime AI detector: "+(q==null?"Detector not ready":q),b,b,b,b,B.e9,b,b),b)}s=r.h(0,"top_label")
-p=s==null?b:J.bg(s)
+q=s==null?a:J.bg(s)
+return new A.bn(B.oe,A.b0("Realtime AI detector: "+(q==null?"Detector not ready":q),a,a,a,a,B.e9,a,a),a)}s=r.h(0,"top_label")
+p=s==null?a:J.bg(s)
 if(p==null)p="FIELD"
 o=r.h(0,"top_confidence")
 if(o==null)o=0
@@ -95187,26 +95188,27 @@ break A}s=B.QK
 break A}k=s.a
 n=new A.ath()
 m=new A.ati(l)
-if(l.am(a))j=m.$1(a)
+if(l.am(a0))j=m.$1(a0)
 else j=m.$1("bird")>m.$1("animal")?m.$1("bird"):m.$1("animal")
 i=r.h(0,"model")
-h=i==null?b:J.bg(i)
+h=i==null?a:J.bg(i)
 if(h==null)h=""
 i=r.h(0,"capture_resolution")
-g=i==null?b:J.bg(i)
+g=i==null?a:J.bg(i)
 if(g==null)g=""
 f=J.d(r.h(0,"motion_active"),!0)
+e=J.d(r.h(0,"eagle_eye_active"),!0)
 i=A.b([],t.s)
 if(g.length!==0)i.push(g)
-if(h.length!==0)i.push(h)
+if(h.length!==0)i.push(e?h+" + Eagle-Eye":h)
 if(f)i.push("ZOOM SCAN")
 else i.push("Motion Zoom")
-e=t.p
-s=A.b([A.em(s.b,k,b,18),B.lW,A.nd(A.b0("Realtime View: "+p+" \u2022 "+A.k(o)+"%",b,b,b,b,A.e9(b,b,k,b,b,b,b,b,b,b,b,14,b,b,B.c_,b,b,!0,b,b,b,b,b,b,b,b),b,b))],e)
-if(i.length!==0){d=f?B.nQ.hA(0.14):B.nP
-c=A.f5(10)
+d=t.p
+s=A.b([A.em(s.b,k,a,18),B.lW,A.nd(A.b0("Realtime View: "+p+" \u2022 "+A.k(o)+"%",a,a,a,a,A.e9(a,a,k,a,a,a,a,a,a,a,a,14,a,a,B.c_,a,a,!0,a,a,a,a,a,a,a,a),a,a))],d)
+if(i.length!==0){c=f?B.nQ.hA(0.14):B.nP
+b=A.f5(10)
 i=B.b.aT(i," \u2022 ")
-s.push(A.fJ(b,A.b0(i,b,b,b,b,A.e9(b,b,f?B.nQ:B.jL,b,b,b,b,b,b,b,b,10,b,b,B.cX,b,b,!0,b,b,b,b,b,b,b,b),b,b),B.t,new A.dd(d,b,b,c,b,b,B.ap),b,b,b,B.He,b))}return new A.bn(B.GO,A.dz(A.b([A.fv(s,B.O,B.C,B.a2,0),B.lY,A.SZ(B.cj,A.b([n.$4("Human",m.$1("human"),B.nq,m.$1("human")>0),n.$4("Animals / Birds",j,B.nG,j>0),n.$4("Field",m.$1("field"),B.cQ,p==="FIELD")],e),6,8)],e),B.aE,B.C,B.a2),b)},
+s.push(A.fJ(a,A.b0(i,a,a,a,a,A.e9(a,a,f?B.nQ:B.jL,a,a,a,a,a,a,a,a,10,a,a,B.cX,a,a,!0,a,a,a,a,a,a,a,a),a,a),B.t,new A.dd(c,a,a,b,a,a,B.ap),a,a,a,B.He,a))}return new A.bn(B.GO,A.dz(A.b([A.fv(s,B.O,B.C,B.a2,0),B.lY,A.SZ(B.cj,A.b([n.$4("Human",m.$1("human"),B.nq,m.$1("human")>0),n.$4("Animals / Birds",j,B.nG,j>0),n.$4("Field",m.$1("field"),B.cQ,p==="FIELD")],d),6,8)],d),B.aE,B.C,B.a2),a)},
 J(a3){var s,r,q,p,o,n,m,l,k,j,i=this,h=null,g="CAMERA OFFLINE",f=$.ck(),e=f.as,d=f.ay,c=!e,b=!c||d,a=f.grz(),a0=b&&f.fr.am("camera_online")&&!a,a1=c&&d&&!a0&&i.at&&i.ax==="connected",a2=!1
 if(c)if(d){if(!a0)if(i.at)if(!i.ch){s=i.ax
 s=s==="connecting"||s==="idle"}else s=a2

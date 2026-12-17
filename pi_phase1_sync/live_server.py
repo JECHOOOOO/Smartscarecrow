@@ -11,6 +11,12 @@ from pathlib import Path
 import time
 import uuid
 
+try:
+    from services.eagle_eye import touch_viewer_active
+except Exception:
+    def touch_viewer_active(*_args, **_kwargs) -> None:
+        return None
+
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 
@@ -155,11 +161,15 @@ class LiveFeedHandler(SimpleHTTPRequestHandler):
     def do_GET(self) -> None:
         clean_path = self.path.split("?", 1)[0]
         if clean_path == "/camera/live.jpg":
+            touch_viewer_active()
             self._serve_live_snapshot()
             return
         if clean_path == "/camera/stream":
+            touch_viewer_active()
             self._serve_mjpeg_stream()
             return
+        if clean_path == "/camera/detections.json":
+            touch_viewer_active()
         super().do_GET()
 
     def do_POST(self) -> None:
@@ -231,8 +241,13 @@ class LiveFeedHandler(SimpleHTTPRequestHandler):
         )
         self.end_headers()
         last_mtime_ns = -1
+        last_touch = time.monotonic()
         try:
             while True:
+                now_m = time.monotonic()
+                if (now_m - last_touch) >= 2.0:
+                    touch_viewer_active()
+                    last_touch = now_m
                 target = resolve_live_frame_path(live_directory, self.frame_path)
                 try:
                     stat = target.stat()
