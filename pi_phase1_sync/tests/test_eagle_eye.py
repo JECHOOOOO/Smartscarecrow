@@ -13,9 +13,10 @@ def test_parse_eagle_eye_response_handles_fenced_json_and_strict_rules() -> None
     {
       "detections": [
         {"category": "ANIMALS/BIRDS", "label": "parrot", "confidence": 92, "box_2d": [540, 160, 680, 260]},
+        {"category": "ANIMALS/BIRDS", "label": "sticker", "confidence": 75, "box_2d": [100, 700, 200, 800]},
         {"category": "HUMAN", "label": "hand", "confidence": 78, "box_2d": [520, 10, 700, 280]},
         {"category": "OBJECT", "label": "phone", "confidence": 99, "box_2d": [500, 140, 700, 280]},
-        {"category": "ANIMALS/BIRDS", "label": "bird", "confidence": 20, "box_2d": [100, 100, 200, 200]}
+        {"category": "ANIMALS/BIRDS", "label": "bird", "confidence": 40, "box_2d": [100, 100, 200, 200]}
       ]
     }
     ```"""
@@ -40,8 +41,8 @@ def test_eagle_eye_should_run_enforces_smart_trigger_cooldown_and_daily_cap() ->
         api_key="test",
         model="gemini-3.1-flash-lite",
         daily_limit=2,
-        viewer_interval_sec=4.8,
-        motion_interval_sec=8.0,
+        viewer_interval_sec=15.0,
+        motion_interval_sec=20.0,
         client=object(),
     )
     t0 = 100.0
@@ -50,24 +51,28 @@ def test_eagle_eye_should_run_enforces_smart_trigger_cooldown_and_daily_cap() ->
     # Idle (no viewer, no motion) -> never runs
     assert det.should_run(viewer_active=False, motion_active=False, now_mono=t0, now_utc=day1) is False
 
-    # Viewer active -> runs
+    # Skip when local YOLOv8n already detected an animal/bird OR scene did not change
+    assert det.should_run(viewer_active=True, motion_active=True, local_has_animal=True, now_mono=t0, now_utc=day1) is False
+    assert det.should_run(viewer_active=True, motion_active=False, scene_changed=False, now_mono=t0, now_utc=day1) is False
+
+    # Viewer active + scene changed -> runs
     assert det.should_run(viewer_active=True, motion_active=False, now_mono=t0, now_utc=day1) is True
     det.last_call_mono = t0
     det.calls_today = 1
 
-    # Too soon (< 4.8s) -> blocked
-    assert det.should_run(viewer_active=True, motion_active=True, now_mono=t0 + 2.0, now_utc=day1) is False
+    # Too soon (< 15.0s) -> blocked
+    assert det.should_run(viewer_active=True, motion_active=True, now_mono=t0 + 10.0, now_utc=day1) is False
 
-    # After 5.0s -> allowed when viewer active, still blocked for motion-only (< 8.0s)
-    assert det.should_run(viewer_active=False, motion_active=True, now_mono=t0 + 5.0, now_utc=day1) is False
-    assert det.should_run(viewer_active=True, motion_active=False, now_mono=t0 + 5.0, now_utc=day1) is True
+    # After 16.0s -> allowed when viewer active, still blocked for motion-only (< 20.0s)
+    assert det.should_run(viewer_active=False, motion_active=True, now_mono=t0 + 16.0, now_utc=day1) is False
+    assert det.should_run(viewer_active=True, motion_active=False, now_mono=t0 + 16.0, now_utc=day1) is True
 
     # Hit daily cap -> blocked until next UTC day
     det.calls_today = 2
-    assert det.should_run(viewer_active=True, motion_active=True, now_mono=t0 + 20.0, now_utc=day1) is False
+    assert det.should_run(viewer_active=True, motion_active=True, now_mono=t0 + 30.0, now_utc=day1) is False
 
     day2 = day1 + timedelta(days=1)
-    assert det.should_run(viewer_active=True, motion_active=False, now_mono=t0 + 20.0, now_utc=day2) is True
+    assert det.should_run(viewer_active=True, motion_active=False, now_mono=t0 + 30.0, now_utc=day2) is True
     assert det.calls_today == 0
 
 

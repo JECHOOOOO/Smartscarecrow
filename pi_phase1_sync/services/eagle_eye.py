@@ -18,19 +18,19 @@ VIEWER_HEARTBEAT_PATH = Path("/dev/shm/scarecrow_viewer_active")
 
 DEFAULT_EAGLE_EYE_MODEL = "gemini-3.1-flash-lite"
 DEFAULT_DAILY_LIMIT = 480
-DEFAULT_VIEWER_INTERVAL_SEC = 4.8
-DEFAULT_MOTION_ONLY_INTERVAL_SEC = 8.0
+DEFAULT_VIEWER_INTERVAL_SEC = 15.0
+DEFAULT_MOTION_ONLY_INTERVAL_SEC = 20.0
 
 EAGLE_EYE_PROMPT = (
     "You are a strict rice-field scarecrow vision detector. "
-    "Detect ONLY two target categories visible anywhere in the image:\n"
-    "1) 'HUMAN': real people or visible human hands/bodies.\n"
-    "2) 'ANIMALS/BIRDS': any real OR pictured/screen-displayed bird or animal "
-    "(including parrots, sparrows/maya, chickens, dogs, cats, cows, goats, rats, pests), "
-    "even if small, distant, or shown on a phone screen or printed photo.\n"
-    "Ignore furniture, walls, clothes, phones, and background clutter "
-    "(do NOT label a phone itself; ONLY detect a bird/animal if one is visible on the screen).\n"
-    "Return JSON matching the schema with box_2d as [ymin, xmin, ymax, xmax] normalized 0-1000."
+    "Detect ONLY two target categories visible in the image:\n"
+    "1) 'HUMAN': real people or visible human hands/arms/bodies.\n"
+    "2) 'ANIMALS/BIRDS': photorealistic birds or animals (either live or in a realistic photo/phone screen), "
+    "such as parrots, sparrows/maya, chickens, dogs, cats, cows, goats, or rats.\n"
+    "STRICTLY IGNORE cartoon stickers, anime/character decals, logos, drawings, clothing prints, "
+    "bags, towels, walls, furniture, and empty phones. "
+    "Return at most ONE best HUMAN box and ONE best ANIMALS/BIRDS box in JSON "
+    "with box_2d as [ymin, xmin, ymax, xmax] normalized 0-1000."
 )
 
 EAGLE_EYE_SCHEMA: dict[str, Any] = {
@@ -147,7 +147,7 @@ def parse_eagle_eye_response(raw_text: str) -> list[dict[str, Any]]:
         except (TypeError, ValueError):
             continue
         conf = max(0, min(100, conf))
-        if conf < 35:
+        if conf < 55:
             continue
 
         box = item.get("box_2d")
@@ -200,7 +200,36 @@ def parse_eagle_eye_response(raw_text: str) -> list[dict[str, Any]]:
         )
 
     results.sort(key=lambda obj: int(obj["confidence"]), reverse=True)
-    return results[:4]
+    # Keep at most 1 best detection per category to avoid duplicate clutter/sticker boxes
+    deduped: list[dict[str, Any]] = []
+    seen_cats: set[str] = set()
+    for item in results:
+        cat = str(item["category"])
+        if cat in seen_cats:
+            continue
+        seen_cats.add(cat)
+        deduped.append(item)
+    return deduped
+
+
+def frame_changed_significantly(
+    prev_thumb: Any,
+    curr_thumb: Any,
+    *,
+    min_mean_diff: float = 7.5,
+) -> bool:
+    """Return True if the 64x36 grayscale thumbnail changed enough to justify a new API scan."""
+    if prev_thumb is None or curr_thumb is None:
+        return True
+    try:
+        import numpy as np  # type: ignore
+
+        diff = np.abs(
+            curr_thumb.astype(np.float32) - prev_thumb.astype(np.float32)
+        )
+        return float(np.mean(diff)) >= min_mean_diff
+    except Exception:
+        return True
 
 
 class GeminiEagleEyeDetector:
@@ -279,10 +308,14 @@ class GeminiEagleEyeDetector:
         *,
         viewer_active: bool,
         motion_active: bool,
+        local_has_animal: bool = False,
+        scene_changed: bool = True,
         now_mono: float | None = None,
         now_utc: datetime | None = None,
     ) -> bool:
         if not self.enabled:
+            return False
+        if local_has_animal or not scene_changed:
             return False
         now_u = now_utc or datetime.now(timezone.utc)
         self._roll_day_if_needed(now_u)

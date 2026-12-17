@@ -18,7 +18,11 @@ from services.detector import (
     merge_detection_boxes,
     summarize_detections,
 )
-from services.eagle_eye import GeminiEagleEyeDetector, is_viewer_active
+from services.eagle_eye import (
+    GeminiEagleEyeDetector,
+    frame_changed_significantly,
+    is_viewer_active,
+)
 
 
 def atomic_write_bytes(path: Path, data: bytes, mode: int = 0o644) -> None:
@@ -378,13 +382,13 @@ def main(argv: list[str] | None = None) -> int:
             local_snap = list(cached_local_boxes)
             eagle_fresh = (
                 list(cached_eagle_boxes)
-                if (now_m - cached_eagle_ts["ts"]) <= 7.5
+                if (now_m - cached_eagle_ts["ts"]) <= 4.5
                 else []
             )
             eagle_active_now = bool(
                 eagle_eye is not None
                 and eagle_eye.enabled
-                and (now_m - cached_eagle_ts["ts"]) <= 7.5
+                and (now_m - cached_eagle_ts["ts"]) <= 4.5
                 and cached_eagle_ts["ts"] > 0.0
             )
             meta_snap = dict(latest_meta)
@@ -440,6 +444,13 @@ def main(argv: list[str] | None = None) -> int:
                     with shared_lock:
                         cached_local_boxes[:] = boxes
                         cached_motion[:] = motion_regions
+                        # Drop stale Gemini boxes immediately when movement occurs so they never float in mid-air
+                        if (
+                            summary.get("motion_active")
+                            and cached_eagle_boxes
+                            and (time.monotonic() - cached_eagle_ts["ts"]) > 1.2
+                        ):
+                            cached_eagle_boxes.clear()
                         latest_meta["motion_active"] = bool(
                             summary.get("motion_active", False)
                         )
@@ -464,32 +475,48 @@ def main(argv: list[str] | None = None) -> int:
 
     if eagle_eye is not None and eagle_eye.enabled and reader._cv2 is not None and not args.once:
         def _eagle_eye_worker() -> None:
+            last_eagle_thumb: Any = None
             while not stop_event.is_set():
                 with shared_lock:
                     frame_ref = latest_bgr["frame"]
                     motion_flag = bool(latest_meta.get("motion_active", False))
+                    local_has_animal = any(
+                        b.get("category") == "ANIMALS/BIRDS"
+                        for b in cached_local_boxes
+                    )
                 viewer_flag = is_viewer_active()
-                if frame_ref is not None and eagle_eye.should_run(
-                    viewer_active=viewer_flag,
-                    motion_active=motion_flag,
-                ):
+                if frame_ref is not None:
                     try:
                         frame_copy = frame_ref.copy()
-                        resized = reader.resize_for_preview(frame_copy, 1024, 576)
-                        ok_enc, buf = reader._cv2.imencode(
-                            ".jpg",
-                            resized,
-                            [int(reader._cv2.IMWRITE_JPEG_QUALITY), 78],
+                        small = reader._cv2.resize(frame_copy, (64, 36))
+                        curr_thumb = reader._cv2.cvtColor(
+                            small, reader._cv2.COLOR_BGR2GRAY
                         )
-                        if ok_enc:
-                            eagle_boxes = eagle_eye.detect_jpeg(buf.tobytes())
-                            with shared_lock:
-                                cached_eagle_boxes[:] = eagle_boxes
-                                cached_eagle_ts["ts"] = time.monotonic()
-                            _publish_fused_detections()
+                        scene_changed = frame_changed_significantly(
+                            last_eagle_thumb, curr_thumb
+                        )
+                        if eagle_eye.should_run(
+                            viewer_active=viewer_flag,
+                            motion_active=motion_flag,
+                            local_has_animal=local_has_animal,
+                            scene_changed=scene_changed,
+                        ):
+                            resized = reader.resize_for_preview(frame_copy, 1024, 576)
+                            ok_enc, buf = reader._cv2.imencode(
+                                ".jpg",
+                                resized,
+                                [int(reader._cv2.IMWRITE_JPEG_QUALITY), 78],
+                            )
+                            if ok_enc:
+                                last_eagle_thumb = curr_thumb
+                                eagle_boxes = eagle_eye.detect_jpeg(buf.tobytes())
+                                with shared_lock:
+                                    cached_eagle_boxes[:] = eagle_boxes
+                                    cached_eagle_ts["ts"] = time.monotonic()
+                                _publish_fused_detections()
                     except Exception:
                         pass
-                stop_event.wait(0.5)
+                stop_event.wait(0.8)
 
         eagle_thread = threading.Thread(
             target=_eagle_eye_worker,

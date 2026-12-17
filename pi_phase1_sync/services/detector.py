@@ -548,6 +548,7 @@ class RealtimeDetector:
         self._prev_zoom_boxes: list[dict[str, Any]] = []
         self._prev_zoom_ts: float = 0.0
         self._last_phone_crops: list[tuple[int, int, int, int]] = []
+        self._last_phone_ts: float = 0.0
         self._load()
 
     def _load(self) -> None:
@@ -656,7 +657,7 @@ class RealtimeDetector:
                 raw_out = self._net.forward()
 
             if not is_zoom_crop:
-                self._last_phone_crops = _extract_phone_crops_from_yolo(
+                found_phones = _extract_phone_crops_from_yolo(
                     raw_out,
                     scale=scale,
                     pad_x=pad_x,
@@ -664,6 +665,11 @@ class RealtimeDetector:
                     img_w=w,
                     img_h=h,
                 )
+                if found_phones:
+                    self._last_phone_crops = found_phones
+                    self._last_phone_ts = time.monotonic()
+                elif (time.monotonic() - getattr(self, "_last_phone_ts", 0.0)) > 1.5:
+                    self._last_phone_crops = []
 
             return parse_yolo_output(
                 raw_out,
@@ -742,11 +748,13 @@ class RealtimeDetector:
         motion_active = len(motion_norm) > 0
 
         # Single-pass alternating schedule (~220ms/update instead of running both back-to-back)
-        active_zoom_crops = (
-            zoom_crops[:1]
-            if zoom_crops
-            else getattr(self, "_last_phone_crops", [])[:1]
+        # Prefer tight phone-screen crop when a phone is in view, else small-object motion crop
+        phone_fresh = (
+            getattr(self, "_last_phone_crops", [])[:1]
+            if (now_mono - getattr(self, "_last_phone_ts", 0.0)) <= 1.5
+            else []
         )
+        active_zoom_crops = phone_fresh if phone_fresh else zoom_crops[:1]
         run_zoom = bool(active_zoom_crops) and (self._cycle_count % 2 == 1)
         if run_zoom:
             fresh_zoom: list[dict[str, Any]] = []
@@ -791,11 +799,11 @@ class RealtimeDetector:
             self._prev_full_boxes = fresh_full
             self._prev_full_ts = now_mono
 
-        # Merge current pass with short-lived (<0.9s) previous pass so boxes stay rock-steady
+        # Merge current pass with short-lived (<0.55s) previous pass so boxes track snappily
         all_candidates: list[dict[str, Any]] = []
-        if (now_mono - self._prev_zoom_ts) <= 0.9:
+        if (now_mono - self._prev_zoom_ts) <= 0.55:
             all_candidates.extend(self._prev_zoom_boxes)
-        if (now_mono - self._prev_full_ts) <= 0.9:
+        if (now_mono - self._prev_full_ts) <= 0.55:
             all_candidates.extend(self._prev_full_boxes)
 
         # 3. Global IoU NMS across zoom crops + full frame
