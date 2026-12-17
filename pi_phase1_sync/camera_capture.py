@@ -12,6 +12,7 @@ import subprocess
 import threading
 import time
 from typing import Any
+import uuid
 
 from services.detector import (
     RealtimeDetector,
@@ -300,6 +301,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--quality", type=int, default=68)
     parser.add_argument("--heartbeat-seconds", type=float, default=5.0)
     parser.add_argument("--model-dir", type=Path, default=Path("models"))
+    parser.add_argument("--capture-dir", type=Path, default=Path("test_images"))
+    parser.add_argument("--auto-capture-cooldown", type=float, default=25.0)
     parser.add_argument("--no-detect", action="store_true")
     parser.add_argument("--once", action="store_true")
     return parser
@@ -308,6 +311,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     live_dir = args.live_dir.expanduser().resolve()
+    capture_dir = args.capture_dir.expanduser().resolve()
     frame_path = (
         args.frame_path.expanduser().resolve()
         if args.frame_path is not None
@@ -367,6 +371,12 @@ def main(argv: list[str] | None = None) -> int:
     cached_local_boxes: list[dict[str, Any]] = []
     cached_eagle_boxes: list[dict[str, Any]] = []
     cached_eagle_ts: dict[str, float] = {"ts": 0.0}
+    field_state: dict[str, Any] = {
+        "detected": False if (eagle_eye is not None and eagle_eye.enabled) else None,
+        "confidence": 0,
+        "box_norm": None,
+        "auto_captured_ts": 0.0,
+    }
     cached_motion: list[tuple[float, float, float, float]] = []
     latest_meta: dict[str, Any] = {
         "motion_active": False,
@@ -392,6 +402,9 @@ def main(argv: list[str] | None = None) -> int:
                 and cached_eagle_ts["ts"] > 0.0
             )
             meta_snap = dict(latest_meta)
+            field_det = field_state["detected"]
+            field_conf = int(field_state["confidence"])
+            auto_cap_recent = (now_m - float(field_state["auto_captured_ts"])) <= 10.0
             fused = merge_detection_boxes(local_snap, eagle_fresh)
             cached_boxes[:] = fused
 
@@ -425,6 +438,9 @@ def main(argv: list[str] | None = None) -> int:
                 if eagle_eye is not None and eagle_eye.enabled
                 else None
             ),
+            field_detected=field_det,
+            field_confidence=field_conf,
+            auto_captured=auto_cap_recent if field_det is not None else None,
         )
         atomic_write_json(detections_path, summary, mode=0o644)
 
@@ -476,6 +492,8 @@ def main(argv: list[str] | None = None) -> int:
     if eagle_eye is not None and eagle_eye.enabled and reader._cv2 is not None and not args.once:
         def _eagle_eye_worker() -> None:
             last_eagle_thumb: Any = None
+            last_captured_thumb: Any = None
+            last_auto_capture_mono = 0.0
             while not stop_event.is_set():
                 with shared_lock:
                     frame_ref = latest_bgr["frame"]
@@ -509,10 +527,64 @@ def main(argv: list[str] | None = None) -> int:
                             )
                             if ok_enc:
                                 last_eagle_thumb = curr_thumb
-                                eagle_boxes = eagle_eye.detect_jpeg(buf.tobytes())
+                                result = eagle_eye.detect_jpeg_full(buf.tobytes())
+                                now_m = time.monotonic()
+                                field_det = bool(result.get("field_detected", False))
+                                field_conf = int(result.get("field_confidence", 0))
+                                field_box = result.get("field_box_norm")
                                 with shared_lock:
-                                    cached_eagle_boxes[:] = eagle_boxes
-                                    cached_eagle_ts["ts"] = time.monotonic()
+                                    cached_eagle_boxes[:] = list(result.get("detections", []))
+                                    cached_eagle_ts["ts"] = now_m
+                                    field_state["detected"] = field_det
+                                    field_state["confidence"] = field_conf
+                                    field_state["box_norm"] = field_box
+
+                                # Option B: Auto-capture newly flashed real/printed rice-field photo for 1st API
+                                if (
+                                    field_det
+                                    and field_conf >= 65
+                                    and (now_m - last_auto_capture_mono) >= args.auto_capture_cooldown
+                                    and frame_changed_significantly(
+                                        last_captured_thumb,
+                                        curr_thumb,
+                                        min_mean_diff=10.0,
+                                    )
+                                ):
+                                    save_img = frame_copy
+                                    fh, fw = frame_copy.shape[:2]
+                                    if field_box is not None:
+                                        fnx1, fny1, fnx2, fny2 = field_box
+                                        if ((fnx2 - fnx1) * (fny2 - fny1)) < 0.85:
+                                            pad_x = int(round((fnx2 - fnx1) * fw * 0.08))
+                                            pad_y = int(round((fny2 - fny1) * fh * 0.08))
+                                            cx1 = max(0, int(round(fnx1 * fw)) - pad_x)
+                                            cy1 = max(0, int(round(fny1 * fh)) - pad_y)
+                                            cx2 = min(fw, int(round(fnx2 * fw)) + pad_x)
+                                            cy2 = min(fh, int(round(fny2 * fh)) + pad_y)
+                                            if (cx2 - cx1) >= 240 and (cy2 - cy1) >= 180:
+                                                save_img = frame_copy[cy1:cy2, cx1:cx2]
+                                    ok_cap, cap_buf = reader._cv2.imencode(
+                                        ".jpg",
+                                        save_img,
+                                        [int(reader._cv2.IMWRITE_JPEG_QUALITY), 88],
+                                    )
+                                    if ok_cap:
+                                        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+                                        out_name = f"autocap_{stamp}_{uuid.uuid4().hex[:6]}.jpg"
+                                        atomic_write_bytes(
+                                            capture_dir / out_name,
+                                            cap_buf.tobytes(),
+                                            mode=0o644,
+                                        )
+                                        last_auto_capture_mono = now_m
+                                        last_captured_thumb = curr_thumb
+                                        with shared_lock:
+                                            field_state["auto_captured_ts"] = now_m
+                                        print(
+                                            f"Auto-captured rice field photo for 1st API analysis: "
+                                            f"{out_name} (field_confidence={field_conf}%)",
+                                            flush=True,
+                                        )
                                 _publish_fused_detections()
                     except Exception:
                         pass
@@ -547,6 +619,9 @@ def main(argv: list[str] | None = None) -> int:
                             bgr, args.preview_width, args.preview_height
                         )
                         if detector is not None and detector.ready:
+                            f_det: bool | None = None
+                            f_conf = 0
+                            f_box = None
                             if args.once:
                                 boxes_snapshot, summary = detector.detect_frame(bgr)
                                 motion_snapshot = list(detector.last_motion_regions)
@@ -555,10 +630,16 @@ def main(argv: list[str] | None = None) -> int:
                                 with shared_lock:
                                     boxes_snapshot = list(cached_boxes)
                                     motion_snapshot = list(cached_motion)
+                                    f_det = field_state["detected"]
+                                    f_conf = int(field_state["confidence"])
+                                    f_box = field_state["box_norm"]
                             annotated = detector.annotate_frame(
                                 preview_bgr,
                                 boxes_snapshot,
                                 motion_regions=motion_snapshot,
+                                field_detected=f_det,
+                                field_confidence=f_conf,
+                                field_box_norm=f_box,
                             )
                             output_frame = reader.encode_bgr(annotated)
                         else:

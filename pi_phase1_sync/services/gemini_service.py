@@ -31,7 +31,10 @@ Analyze only evidence that is visibly present in the supplied image.
 
 First determine whether the image clearly contains a rice field or recognizable rice plants.
 
-If it does not contain a rice field, contains a different crop, shows only ordinary grass or unrelated scenery, or is too blurry, dark, distant, or obstructed to analyze, classify it as INVALID_IMAGE.
+Demonstration / printed-photo rule:
+If the image shows a printed photograph or phone/tablet screen clearly displaying a rice field or rice plants (even if a human hand, paper border, or indoor background is partially visible around the edges), treat it as a valid rice-field image (`is_rice_field: true`) and classify the rice crop shown INSIDE the photograph/screen as HEALTHY, PEST_INFESTED, or HARVESTING.
+
+If it does not contain any rice field or rice plants (e.g., an empty indoor room, walls, furniture, different crop, ordinary grass, or unrelated scenery), or is too blurry, dark, distant, or obstructed to analyze, classify it as INVALID_IMAGE.
 
 If it is a valid rice-field image, classify its dominant condition as exactly one of the following:
 

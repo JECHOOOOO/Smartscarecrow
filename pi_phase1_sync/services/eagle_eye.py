@@ -18,24 +18,32 @@ VIEWER_HEARTBEAT_PATH = Path("/dev/shm/scarecrow_viewer_active")
 
 DEFAULT_EAGLE_EYE_MODEL = "gemini-3.1-flash-lite"
 DEFAULT_DAILY_LIMIT = 480
-DEFAULT_VIEWER_INTERVAL_SEC = 15.0
-DEFAULT_MOTION_ONLY_INTERVAL_SEC = 20.0
+DEFAULT_VIEWER_INTERVAL_SEC = 10.0
+DEFAULT_MOTION_ONLY_INTERVAL_SEC = 18.0
 
 EAGLE_EYE_PROMPT = (
     "You are a strict rice-field scarecrow vision detector. "
-    "Detect ONLY two target categories visible in the image:\n"
-    "1) 'HUMAN': real people or visible human hands/arms/bodies.\n"
-    "2) 'ANIMALS/BIRDS': photorealistic birds or animals (either live or in a realistic photo/phone screen), "
+    "Analyze the image and return JSON with:\n"
+    "1) 'field_detected' (boolean) and 'field_confidence' (0-100) and 'field_box_2d' ([ymin, xmin, ymax, xmax] 0-1000): "
+    "Set field_detected=true ONLY if a real rice field / rice crop OR a printed photo / phone screen clearly showing a rice field or rice plants is visible. "
+    "Set field_detected=false and field_confidence=0 if the image only shows an indoor room, walls, doors, curtains, towels, clothes, desks, or unrelated scenery.\n"
+    "2) 'detections': detect ONLY two target categories:\n"
+    "   - 'HUMAN': real people or visible human hands/arms/bodies.\n"
+    "   - 'ANIMALS/BIRDS': photorealistic birds or animals (live or in a realistic photo/phone screen), "
     "such as parrots, sparrows/maya, chickens, dogs, cats, cows, goats, or rats.\n"
-    "STRICTLY IGNORE cartoon stickers, anime/character decals, logos, drawings, clothing prints, "
-    "bags, towels, walls, furniture, and empty phones. "
-    "Return at most ONE best HUMAN box and ONE best ANIMALS/BIRDS box in JSON "
-    "with box_2d as [ymin, xmin, ymax, xmax] normalized 0-1000."
+    "STRICTLY IGNORE cartoon stickers, anime decals, logos, drawings, clothing prints, bags, towels, walls, furniture, and empty phones. "
+    "Return at most ONE best HUMAN box and ONE best ANIMALS/BIRDS box in detections."
 )
 
 EAGLE_EYE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
+        "field_detected": {"type": "boolean"},
+        "field_confidence": {"type": "integer"},
+        "field_box_2d": {
+            "type": "array",
+            "items": {"type": "integer"},
+        },
         "detections": {
             "type": "array",
             "items": {
@@ -54,9 +62,9 @@ EAGLE_EYE_SCHEMA: dict[str, Any] = {
                 },
                 "required": ["category", "label", "confidence", "box_2d"],
             },
-        }
+        },
     },
-    "required": ["detections"],
+    "required": ["field_detected", "field_confidence", "detections"],
 }
 
 
@@ -115,20 +123,51 @@ def _strip_json_fences(text: str) -> str:
     return cleaned
 
 
-def parse_eagle_eye_response(raw_text: str) -> list[dict[str, Any]]:
-    """Parse and strictly validate Gemini Eagle-Eye JSON into normalized 3-rule boxes."""
+def parse_eagle_eye_full_response(raw_text: str) -> dict[str, Any]:
+    """Parse Gemini Eagle-Eye JSON into detections + strict real/printed rice-field flag."""
+    empty: dict[str, Any] = {
+        "detections": [],
+        "field_detected": False,
+        "field_confidence": 0,
+        "field_box_norm": None,
+    }
     if not raw_text or not raw_text.strip():
-        return []
+        return empty
     try:
         payload = json.loads(_strip_json_fences(raw_text))
     except (json.JSONDecodeError, TypeError, ValueError):
-        return []
+        return empty
 
     if not isinstance(payload, dict):
-        return []
+        return empty
+
+    raw_field_det = bool(payload.get("field_detected", False))
+    try:
+        raw_field_conf = int(round(float(payload.get("field_confidence", 0))))
+    except (TypeError, ValueError):
+        raw_field_conf = 0
+    raw_field_conf = max(0, min(100, raw_field_conf))
+    field_detected = raw_field_det and raw_field_conf >= 60
+    field_confidence = raw_field_conf if field_detected else 0
+
+    field_box_norm: tuple[float, float, float, float] | None = None
+    if field_detected:
+        fbox = payload.get("field_box_2d")
+        if isinstance(fbox, (list, tuple)) and len(fbox) == 4:
+            try:
+                fymin, fxmin, fymax, fxmax = (float(v) for v in fbox)
+                fnx1 = max(0.0, min(1.0, fxmin / 1000.0))
+                fny1 = max(0.0, min(1.0, fymin / 1000.0))
+                fnx2 = max(0.0, min(1.0, fxmax / 1000.0))
+                fny2 = max(0.0, min(1.0, fymax / 1000.0))
+                if (fnx2 - fnx1) >= 0.05 and (fny2 - fny1) >= 0.05:
+                    field_box_norm = (fnx1, fny1, fnx2, fny2)
+            except (TypeError, ValueError):
+                field_box_norm = None
+
     items = payload.get("detections")
     if not isinstance(items, list):
-        return []
+        items = []
 
     results: list[dict[str, Any]] = []
     for item in items:
@@ -169,7 +208,6 @@ def parse_eagle_eye_response(raw_text: str) -> list[dict[str, Any]]:
         raw_label = str(item.get("label", "")).strip().lower()
         if not raw_label:
             raw_label = "person" if category == "HUMAN" else "bird"
-        # Ensure summarize_detections maps the label cleanly to the right 3-rule bucket
         mapped_label = "person" if category == "HUMAN" else "bird"
         if category == "ANIMALS/BIRDS" and raw_label in (
             "bird",
@@ -200,7 +238,6 @@ def parse_eagle_eye_response(raw_text: str) -> list[dict[str, Any]]:
         )
 
     results.sort(key=lambda obj: int(obj["confidence"]), reverse=True)
-    # Keep at most 1 best detection per category to avoid duplicate clutter/sticker boxes
     deduped: list[dict[str, Any]] = []
     seen_cats: set[str] = set()
     for item in results:
@@ -209,7 +246,18 @@ def parse_eagle_eye_response(raw_text: str) -> list[dict[str, Any]]:
             continue
         seen_cats.add(cat)
         deduped.append(item)
-    return deduped
+
+    return {
+        "detections": deduped,
+        "field_detected": field_detected,
+        "field_confidence": field_confidence,
+        "field_box_norm": field_box_norm,
+    }
+
+
+def parse_eagle_eye_response(raw_text: str) -> list[dict[str, Any]]:
+    """Parse and strictly validate Gemini Eagle-Eye JSON into normalized 3-rule boxes."""
+    return parse_eagle_eye_full_response(raw_text)["detections"]
 
 
 def frame_changed_significantly(
@@ -333,10 +381,16 @@ class GeminiEagleEyeDetector:
             return False
         return True
 
-    def detect_jpeg(self, jpeg_bytes: bytes) -> list[dict[str, Any]]:
-        """Run one Gemini Eagle-Eye detection call on a resized JPEG frame (never raises)."""
+    def detect_jpeg_full(self, jpeg_bytes: bytes) -> dict[str, Any]:
+        """Run one Gemini Eagle-Eye call returning detections + rice-field status (never raises)."""
+        empty: dict[str, Any] = {
+            "detections": [],
+            "field_detected": False,
+            "field_confidence": 0,
+            "field_box_norm": None,
+        }
         if not self.enabled or self._client is None or not jpeg_bytes:
-            return []
+            return empty
         now_m = time.monotonic()
         self._roll_day_if_needed(datetime.now(timezone.utc))
         self.last_call_mono = now_m
@@ -344,7 +398,6 @@ class GeminiEagleEyeDetector:
 
         try:
             raw_text = ""
-            # Prefer modern Interactions API (store=False -> zero server retention)
             if hasattr(self._client, "interactions"):
                 interaction = self._client.interactions.create(
                     model=self.model,
@@ -379,7 +432,7 @@ class GeminiEagleEyeDetector:
                     ),
                 )
                 raw_text = getattr(response, "text", "") or ""
-            return parse_eagle_eye_response(raw_text)
+            return parse_eagle_eye_full_response(raw_text)
         except Exception as exc:
             msg = str(exc).lower()
             status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
@@ -393,4 +446,8 @@ class GeminiEagleEyeDetector:
                 f"Eagle-Eye ({self.model}) transient backoff: {type(exc).__name__}",
                 flush=True,
             )
-            return []
+            return empty
+
+    def detect_jpeg(self, jpeg_bytes: bytes) -> list[dict[str, Any]]:
+        """Run one Gemini Eagle-Eye detection call on a resized JPEG frame (never raises)."""
+        return self.detect_jpeg_full(jpeg_bytes)["detections"]

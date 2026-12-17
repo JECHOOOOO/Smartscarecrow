@@ -313,6 +313,7 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
         const Color(0xFFD65A1E),
         Icons.pets_rounded,
       ),
+      'NO FIELD' => (Colors.blueGrey, Icons.crop_free_rounded),
       _ => (const Color(0xFF147D61), Icons.grass_rounded),
     };
 
@@ -353,11 +354,12 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
     final captureRes = activeDetections['capture_resolution']?.toString() ?? '';
     final motionActive = activeDetections['motion_active'] == true;
     final eagleEyeActive = activeDetections['eagle_eye_active'] == true;
+    final autoCaptured = activeDetections['auto_captured'] == true;
     final metaParts = <String>[
       if (captureRes.isNotEmpty) captureRes,
       if (modelName.isNotEmpty)
         eagleEyeActive ? '$modelName + Eagle-Eye' : modelName,
-      if (motionActive) 'ZOOM SCAN' else 'Motion Zoom',
+      if (autoCaptured) 'AUTO-CAPTURED' else if (motionActive) 'ZOOM SCAN' else 'Motion Zoom',
     ];
 
     return Padding(
@@ -371,7 +373,9 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  'Realtime View: $topLabel • $topConf%',
+                  topLabel == 'NO FIELD'
+                      ? 'Realtime View: NO FIELD (Indoor / Standby)'
+                      : 'Realtime View: $topLabel • $topConf%',
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w800,
@@ -425,7 +429,7 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
                 'Field',
                 scoreOf('field'),
                 const Color(0xFF147D61),
-                topLabel == 'FIELD',
+                scoreOf('field') > 0,
               ),
             ],
           ),

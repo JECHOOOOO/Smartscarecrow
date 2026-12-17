@@ -4,8 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from services.detector import merge_detection_boxes
-from services.eagle_eye import GeminiEagleEyeDetector, parse_eagle_eye_response
+from services.detector import merge_detection_boxes, summarize_detections
+from services.eagle_eye import (
+    GeminiEagleEyeDetector,
+    parse_eagle_eye_full_response,
+    parse_eagle_eye_response,
+)
 
 
 def test_parse_eagle_eye_response_handles_fenced_json_and_strict_rules() -> None:
@@ -119,3 +123,45 @@ def test_merge_detection_boxes_fuses_yolo_and_eagle_eye_cleanly() -> None:
     assert merged[0]["confidence"] == 94
     assert merged[1]["category"] == "HUMAN"
     assert merged[1]["confidence"] == 82
+
+
+def test_parse_eagle_eye_full_response_distinguishes_indoor_vs_printed_rice_field() -> None:
+    indoor_json = """{
+      "field_detected": false,
+      "field_confidence": 0,
+      "detections": []
+    }"""
+    indoor = parse_eagle_eye_full_response(indoor_json)
+    assert indoor["field_detected"] is False
+    assert indoor["field_confidence"] == 0
+    assert indoor["field_box_norm"] is None
+
+    summary_indoor = summarize_detections(
+        [],
+        field_detected=indoor["field_detected"],
+        field_confidence=indoor["field_confidence"],
+    )
+    assert summary_indoor["top_label"] == "NO FIELD"
+    assert summary_indoor["scores"]["field"] == 0
+
+    printed_field_json = """{
+      "field_detected": true,
+      "field_confidence": 94,
+      "field_box_2d": [200, 150, 820, 760],
+      "detections": []
+    }"""
+    field = parse_eagle_eye_full_response(printed_field_json)
+    assert field["field_detected"] is True
+    assert field["field_confidence"] == 94
+    assert field["field_box_norm"] == (0.15, 0.2, 0.76, 0.82)
+
+    summary_field = summarize_detections(
+        [],
+        field_detected=field["field_detected"],
+        field_confidence=field["field_confidence"],
+        auto_captured=True,
+    )
+    assert summary_field["top_label"] == "FIELD"
+    assert summary_field["top_confidence"] == 94
+    assert summary_field["scores"]["field"] == 94
+    assert summary_field["auto_captured"] is True

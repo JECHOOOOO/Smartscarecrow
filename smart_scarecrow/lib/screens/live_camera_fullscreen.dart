@@ -340,6 +340,7 @@ class _LiveCameraFullscreenPageState extends State<LiveCameraFullscreenPage> {
         const Color(0xFFF97316),
         Icons.pets_rounded,
       ),
+      'NO FIELD' => (Colors.blueGrey.shade300, Icons.crop_free_rounded),
       _ => (const Color(0xFF10B981), Icons.grass_rounded),
     };
 

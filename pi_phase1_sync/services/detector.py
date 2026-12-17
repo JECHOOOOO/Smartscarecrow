@@ -99,6 +99,9 @@ def summarize_detections(
     eagle_eye_active: bool | None = None,
     eagle_eye_model: str | None = None,
     eagle_eye_calls_today: int | None = None,
+    field_detected: bool | None = None,
+    field_confidence: int | None = None,
+    auto_captured: bool | None = None,
 ) -> dict[str, Any]:
     """Summarize raw detections strictly into Human, Animals/Birds, and Field percentages."""
     scores = {"human": 0, "animals_birds": 0, "field": 0}
@@ -132,14 +135,33 @@ def summarize_detections(
         top_confidence = 0
     else:
         max_intruder = max(scores["human"], scores["animals_birds"])
-        scores["field"] = max(0, 100 - max_intruder)
-        if max_intruder == 0:
-            top_label = "FIELD"
-            top_confidence = 100
+        if field_detected is False:
+            scores["field"] = 0
+            if max_intruder == 0:
+                top_label = "NO FIELD"
+                top_confidence = 0
+            else:
+                top_obj = filtered[0]
+                top_label = top_obj["category"]
+                top_confidence = top_obj["confidence"]
+        elif field_detected is True:
+            scores["field"] = max(0, min(100, int(field_confidence or 0)))
+            if max_intruder == 0 or scores["field"] > max_intruder:
+                top_label = "FIELD"
+                top_confidence = scores["field"]
+            else:
+                top_obj = filtered[0]
+                top_label = top_obj["category"]
+                top_confidence = top_obj["confidence"]
         else:
-            top_obj = filtered[0]
-            top_label = top_obj["category"]
-            top_confidence = top_obj["confidence"]
+            scores["field"] = max(0, 100 - max_intruder)
+            if max_intruder == 0:
+                top_label = "FIELD"
+                top_confidence = 100
+            else:
+                top_obj = filtered[0]
+                top_label = top_obj["category"]
+                top_confidence = top_obj["confidence"]
 
     payload: dict[str, Any] = {
         "detector_ready": detector_ready,
@@ -164,6 +186,10 @@ def summarize_detections(
         payload["eagle_eye_model"] = eagle_eye_model
     if eagle_eye_calls_today is not None:
         payload["eagle_eye_calls_today"] = int(eagle_eye_calls_today)
+    if field_detected is not None:
+        payload["field_detected"] = bool(field_detected)
+    if auto_captured is not None:
+        payload["auto_captured"] = bool(auto_captured)
     return payload
 
 
@@ -866,6 +892,9 @@ class RealtimeDetector:
         clean_boxes: list[dict[str, Any]],
         *,
         motion_regions: list[tuple[float, float, float, float]] | None = None,
+        field_detected: bool | None = None,
+        field_confidence: int = 0,
+        field_box_norm: tuple[float, float, float, float] | None = None,
     ) -> Any:
         """Draw normalized detection boxes and subtle Motion Zoom viewfinder onto a copy (<1ms)."""
         if self._cv2 is None:
@@ -951,9 +980,57 @@ class RealtimeDetector:
                 self._cv2.LINE_AA,
             )
 
+        if field_detected is True and field_box_norm is not None:
+            fnx1, fny1, fnx2, fny2 = field_box_norm
+            if ((fnx2 - fnx1) * (fny2 - fny1)) < 0.88:
+                fx1 = max(0, min(w - 1, int(round(fnx1 * w))))
+                fy1 = max(0, min(h - 1, int(round(fny1 * h))))
+                fx2 = max(fx1 + 1, min(w - 1, int(round(fnx2 * w))))
+                fy2 = max(fy1 + 1, min(h - 1, int(round(fny2 * h))))
+                fcolor = CATEGORY_COLORS_BGR["FIELD"]
+                self._cv2.rectangle(annotated, (fx1, fy1), (fx2, fy2), fcolor, 1)
+                fc = max(10, min(20, (fx2 - fx1) // 5, (fy2 - fy1) // 5))
+                self._cv2.line(annotated, (fx1, fy1), (fx1 + fc, fy1), fcolor, 3)
+                self._cv2.line(annotated, (fx1, fy1), (fx1, fy1 + fc), fcolor, 3)
+                self._cv2.line(annotated, (fx2, fy1), (fx2 - fc, fy1), fcolor, 3)
+                self._cv2.line(annotated, (fx2, fy1), (fx2, fy1 + fc), fcolor, 3)
+                self._cv2.line(annotated, (fx1, fy2), (fx1 + fc, fy2), fcolor, 3)
+                self._cv2.line(annotated, (fx1, fy2), (fx1, fy2 - fc), fcolor, 3)
+                self._cv2.line(annotated, (fx2, fy2), (fx2 - fc, fy2), fcolor, 3)
+                self._cv2.line(annotated, (fx2, fy2), (fx2, fy2 - fc), fcolor, 3)
+                ftext = f"RICE FIELD {field_confidence}%"
+                (ftw, fth), _ = self._cv2.getTextSize(
+                    ftext, self._cv2.FONT_HERSHEY_SIMPLEX, 0.50, 1
+                )
+                flabel_y = max(fth + 8, fy1)
+                self._cv2.rectangle(
+                    annotated,
+                    (fx1, flabel_y - fth - 8),
+                    (fx1 + ftw + 10, flabel_y),
+                    fcolor,
+                    -1,
+                )
+                self._cv2.putText(
+                    annotated,
+                    ftext,
+                    (fx1 + 5, flabel_y - 4),
+                    self._cv2.FONT_HERSHEY_SIMPLEX,
+                    0.50,
+                    (255, 255, 255),
+                    1,
+                    self._cv2.LINE_AA,
+                )
+
         if not clean_boxes:
-            banner = "FIELD 100% | ZOOM SCAN" if motion_regions else "FIELD 100%"
-            color = CATEGORY_COLORS_BGR["FIELD"]
+            if field_detected is False:
+                banner = "INDOOR / NO FIELD"
+                color = (95, 105, 110)
+            elif field_detected is True:
+                banner = f"RICE FIELD {field_confidence}%"
+                color = CATEGORY_COLORS_BGR["FIELD"]
+            else:
+                banner = "FIELD 100% | ZOOM SCAN" if motion_regions else "FIELD 100%"
+                color = CATEGORY_COLORS_BGR["FIELD"]
             (tw, th), _ = self._cv2.getTextSize(
                 banner, self._cv2.FONT_HERSHEY_SIMPLEX, 0.50, 1
             )
