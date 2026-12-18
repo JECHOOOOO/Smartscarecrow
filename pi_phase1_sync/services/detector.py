@@ -481,8 +481,15 @@ def merge_detection_boxes(
     *,
     max_boxes: int = 4,
 ) -> list[dict[str, Any]]:
-    """Fuse local YOLOv8n boxes with Gemini Eagle-Eye boxes via per-category IoU NMS."""
-    combined = list(local_boxes) + list(eagle_boxes)
+    """Fuse local YOLOv8n boxes with Gemini Eagle-Eye boxes cleanly.
+
+    Local YOLOv8n exclusively handles HUMAN boxes for smooth real-time tracking
+    without duplicate lagging AI boxes; Eagle-Eye contributes ANIMALS/BIRDS.
+    """
+    filtered_eagle = [
+        item for item in eagle_boxes if item.get("category") != "HUMAN"
+    ]
+    combined = list(local_boxes) + filtered_eagle
     combined.sort(key=lambda item: int(round(float(item.get("confidence", 0)))), reverse=True)
     kept: list[dict[str, Any]] = []
     for cand in combined:
@@ -952,12 +959,7 @@ class RealtimeDetector:
             self._cv2.line(annotated, (x2, y2), (x2 - corner, y2), color, 3)
             self._cv2.line(annotated, (x2, y2), (x2, y2 - corner), color, 3)
 
-            if from_eagle:
-                text = f"{category} {pct}% AI"
-            elif from_zoom:
-                text = f"{category} {pct}% ZOOM"
-            else:
-                text = f"{category} {pct}%"
+            text = f"{category} {pct}%"
             (tw, th), _ = self._cv2.getTextSize(
                 text, self._cv2.FONT_HERSHEY_SIMPLEX, 0.50, 1
             )

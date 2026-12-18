@@ -122,7 +122,8 @@ def test_merge_detection_boxes_fuses_yolo_and_eagle_eye_cleanly() -> None:
     assert merged[0]["category"] == "ANIMALS/BIRDS"
     assert merged[0]["confidence"] == 94
     assert merged[1]["category"] == "HUMAN"
-    assert merged[1]["confidence"] == 82
+    assert merged[1]["confidence"] == 65
+    assert not merged[1].get("from_eagle_eye")
 
 
 def test_parse_eagle_eye_full_response_distinguishes_indoor_vs_printed_rice_field() -> None:
