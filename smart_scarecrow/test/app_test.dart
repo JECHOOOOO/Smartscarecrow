@@ -54,7 +54,7 @@ void main() {
     expect(find.text('PEST INFESTED'), findsNothing);
   });
 
-  testWidgets('dashboard displays live DHT11 temperature and humidity cards', (
+  testWidgets('dashboard displays live DHT22 temperature and humidity cards', (
     tester,
   ) async {
     final prevConnected = liveAnalysisService.isConnected;
@@ -71,10 +71,10 @@ void main() {
     liveAnalysisService.telemetry = {
       'temperature': 29.5,
       'humidity': 68.0,
-      'dht11_online': true,
-      'dht11_readings_at': nowIso,
+      'dht22_online': true,
+      'dht22_readings_at': nowIso,
       'readings_at': nowIso,
-      'configured_components': ['dht11_online'],
+      'configured_components': ['dht22_online'],
     };
 
     await tester.pumpWidget(const SmartScarecrowApp());
@@ -83,7 +83,7 @@ void main() {
 
     liveAnalysisService.telemetry = {
       ...liveAnalysisService.telemetry,
-      'dht11_online': false,
+      'dht22_online': false,
     };
     liveAnalysisService.notifyListeners();
     await tester.pump();

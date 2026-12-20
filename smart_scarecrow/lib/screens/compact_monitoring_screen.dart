@@ -133,19 +133,8 @@ class CompactMonitoringScreen extends StatelessWidget {
         final failures = health
             .where((item) => item.requiresAttention)
             .toList();
-        final now = DateTime.now();
-        final dhtTimestamp = DateTime.tryParse(
-          (service.telemetry['dht11_readings_at'] ??
-                  service.telemetry['readings_at'])
-              ?.toString() ??
-              '',
-        );
-        final dhtFresh =
-            service.isEffectivelyConnected &&
-            service.telemetry['dht11_online'] != false &&
-            dhtTimestamp != null &&
-            !dhtTimestamp.isAfter(now.add(const Duration(minutes: 1))) &&
-            now.difference(dhtTimestamp) < const Duration(minutes: 5);
+        final dhtFresh = service.hasDhtReading;
+        final sampleTime = service.dhtTimestamp?.toLocal();
         String reading(String key, String unit) {
           final raw = service.telemetry[key];
           if (!dhtFresh || raw is! num) return 'Unavailable';
@@ -253,6 +242,18 @@ class CompactMonitoringScreen extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
+          );
+          widgets.add(
+            Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: Text(
+                dhtFresh && sampleTime != null
+                    ? 'DHT22 via ESP32  ·  ${sampleTime.toString().substring(11, 19)}'
+                    : 'DHT22 via ESP32  ·  Waiting for a reading',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ),
           );
           widgets.add(const LiveCameraCard());

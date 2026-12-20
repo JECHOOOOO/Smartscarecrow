@@ -73,12 +73,24 @@ class LiveAnalysisService extends ValueNotifier<CropAnalysis> {
 
   Set<String> _alarmedComponents = {};
   List<ConnectionAlert> get connectionAlerts => connectionHealth(
+    viaCloud: !isConnected,
     checked: hasCheckedConnection || cloudModeActive,
     piOnline: isEffectivelyConnected,
     telemetry: telemetry,
     firebase: firebaseStatus,
     now: DateTime.now(),
   );
+  DateTime? get dhtTimestamp =>
+      DateTime.tryParse(telemetry['dht22_readings_at']?.toString() ?? '');
+
+  bool get hasDhtReading =>
+      isEffectivelyConnected &&
+      telemetry['dht22_online'] == true &&
+      telemetry['esp32_online'] != false &&
+      sensorIsFresh(
+        telemetry['dht22_readings_at'], DateTime.now(), viaCloud: !isConnected,
+      );
+
   String? lastError;
   final List<CropAnalysis> analysisHistory = [];
   final List<Map<String, dynamic>> monitoringHistory = [];
@@ -297,24 +309,14 @@ class LiveAnalysisService extends ValueNotifier<CropAnalysis> {
           DateTime.now().difference(_lastSnapshot!) >=
               const Duration(minutes: 30)) {
         _lastSnapshot = DateTime.now();
-        final now = _lastSnapshot!;
-        final dhtReadingsAt = DateTime.tryParse(
-          (telemetry['dht11_readings_at'] ?? telemetry['readings_at'])
-                  ?.toString() ??
-              '',
-        );
-        final dhtFresh =
-            telemetry['dht11_online'] != false &&
-            dhtReadingsAt != null &&
-            !dhtReadingsAt.isAfter(now.add(const Duration(minutes: 1))) &&
-            now.difference(dhtReadingsAt) < const Duration(minutes: 5);
+        final dhtFresh = hasDhtReading;
         monitoringHistory.insert(0, {
           'recorded_at': _lastSnapshot!.toIso8601String(),
           'classification': result.classification,
           'analysis_id': result.analysisId,
           'temperature': dhtFresh ? telemetry['temperature'] : null,
           'humidity': dhtFresh ? telemetry['humidity'] : null,
-          'readings_at': telemetry['dht11_readings_at'] ?? telemetry['readings_at'],
+          'readings_at': dhtFresh ? telemetry['dht22_readings_at'] : null,
         });
         if (monitoringHistory.length > 500) monitoringHistory.removeLast();
       }

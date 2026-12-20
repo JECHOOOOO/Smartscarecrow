@@ -1,3 +1,4 @@
+import '../models/connection_alert.dart';
 import 'package:flutter/material.dart';
 import '../models/crop_analysis.dart';
 import '../services/live_analysis_service.dart';
@@ -103,8 +104,10 @@ class MonitoringScreen extends StatelessWidget {
           readingsAt != null &&
           DateTime.now().difference(readingsAt).inSeconds >= 0 &&
           DateTime.now().difference(readingsAt) < const Duration(minutes: 5);
+      final dhtFresh = service.hasDhtReading;
+      final sensorTime = service.dhtTimestamp;
       String reading(String key, String unit) =>
-          fresh && service.telemetry[key] is num
+          ((key == 'temperature' || key == 'humidity') ? dhtFresh : fresh) && service.telemetry[key] is num
           ? '${service.telemetry[key]}$unit'
           : 'Unavailable';
       final hasAnalysis = analysis.isLive;
@@ -123,7 +126,9 @@ class MonitoringScreen extends StatelessWidget {
             ),
             row(
               'ESP32',
-              fresh && service.telemetry['esp32_online'] == true
+              service.isEffectivelyConnected &&
+                      service.telemetry['esp32_online'] == true &&
+                      sensorIsFresh(service.telemetry['esp32_readings_at'], DateTime.now(), viaCloud: !service.isConnected)
                   ? 'Connected'
                   : 'Not connected',
             ),
@@ -179,11 +184,11 @@ class MonitoringScreen extends StatelessWidget {
             ),
             row(
               'Reading timestamp',
-              readingsAt == null ? 'Not reported' : time(readingsAt),
+              sensorTime == null ? 'Not reported' : time(sensorTime),
             ),
             row(
               'Environmental status',
-              fresh ? 'Recent readings' : 'No fresh sensor readings',
+              dhtFresh ? 'Recent readings' : 'No fresh sensor readings',
             ),
           ]),
         );

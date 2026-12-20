@@ -65,7 +65,7 @@ void main() {
       );
     },
   );
-  test('DHT11 reports notConfigured, online, stale, and disconnected accurately', () {
+  test('DHT22 reports notConfigured, online, stale, and disconnected accurately', () {
     final missing = connectionHealth(
       checked: true,
       piOnline: true,
@@ -74,7 +74,7 @@ void main() {
       now: now,
     );
     expect(
-      missing.firstWhere((item) => item.component == 'DHT11').state,
+      missing.firstWhere((item) => item.component == 'DHT22').state,
       ConnectionStateKind.notConfigured,
     );
 
@@ -83,14 +83,14 @@ void main() {
       piOnline: true,
       telemetry: {
         'readings_at': now.toIso8601String(),
-        'dht11_readings_at': now.toIso8601String(),
-        'dht11_online': true,
+        'dht22_readings_at': now.toIso8601String(),
+        'dht22_online': true,
       },
       firebase: {},
       now: now,
     );
     expect(
-      online.firstWhere((item) => item.component == 'DHT11').state,
+      online.firstWhere((item) => item.component == 'DHT22').state,
       ConnectionStateKind.online,
     );
 
@@ -99,16 +99,16 @@ void main() {
       piOnline: true,
       telemetry: {
         'readings_at': now.toIso8601String(),
-        'dht11_readings_at': now
+        'dht22_readings_at': now
             .subtract(const Duration(minutes: 6))
             .toIso8601String(),
-        'dht11_online': true,
+        'dht22_online': true,
       },
       firebase: {},
       now: now,
     );
     expect(
-      staleDht.firstWhere((item) => item.component == 'DHT11').state,
+      staleDht.firstWhere((item) => item.component == 'DHT22').state,
       ConnectionStateKind.stale,
     );
 
@@ -117,14 +117,14 @@ void main() {
       piOnline: true,
       telemetry: {
         'readings_at': now.toIso8601String(),
-        'dht11_readings_at': now.toIso8601String(),
-        'dht11_online': false,
+        'dht22_readings_at': now.toIso8601String(),
+        'dht22_online': false,
       },
       firebase: {},
       now: now,
     );
     expect(
-      offline.firstWhere((item) => item.component == 'DHT11').state,
+      offline.firstWhere((item) => item.component == 'DHT22').state,
       ConnectionStateKind.disconnected,
     );
   });

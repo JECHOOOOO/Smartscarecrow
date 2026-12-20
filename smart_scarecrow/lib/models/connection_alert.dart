@@ -17,7 +17,16 @@ bool _isFreshTimestamp(dynamic raw, DateTime now) {
       now.difference(timestamp) < const Duration(minutes: 5);
 }
 
+bool sensorIsFresh(dynamic raw, DateTime now, {required bool viaCloud}) {
+  final stamp = DateTime.tryParse(raw?.toString() ?? '');
+  // The Pi polls every 3 seconds but idle cloud snapshots are a minute apart.
+  return stamp != null &&
+      !stamp.isAfter(now.add(const Duration(seconds: 10))) &&
+      now.difference(stamp) < Duration(seconds: viaCloud ? 100 : 25);
+}
+
 List<ConnectionAlert> connectionHealth({
+  bool viaCloud = false,
   required bool checked,
   required bool piOnline,
   required Map<String, dynamic> telemetry,
@@ -40,14 +49,10 @@ List<ConnectionAlert> connectionHealth({
     ),
   ];
   final fresh = _isFreshTimestamp(telemetry['readings_at'], now);
-  final dhtFresh = _isFreshTimestamp(
-    telemetry['dht11_readings_at'] ?? telemetry['readings_at'],
-    now,
-  );
   for (final entry in {
     'ESP32': 'esp32_online',
     'Camera': 'camera_online',
-    'DHT11': 'dht11_online',
+    'DHT22': 'dht22_online',
     'HuskyLens': 'huskylens_online',
     'Sprayer': 'sprayer_online',
     'Solar monitor': 'solar_online',
@@ -59,15 +64,23 @@ List<ConnectionAlert> connectionHealth({
               entry.value,
             )) ||
         reported is bool;
-    final componentFresh = entry.value == 'dht11_online' ? dhtFresh : fresh;
+    final componentFresh = switch (entry.value) {
+      'dht22_online' => sensorIsFresh(
+        telemetry['dht22_readings_at'], now, viaCloud: viaCloud,
+      ),
+      'esp32_online' => sensorIsFresh(
+        telemetry['esp32_readings_at'], now, viaCloud: viaCloud,
+      ),
+      _ => fresh,
+    };
     final state = !configured
         ? ConnectionStateKind.notConfigured
         : !piOnline
         ? ConnectionStateKind.unknown
-        : !componentFresh
-        ? ConnectionStateKind.stale
         : reported == false
         ? ConnectionStateKind.disconnected
+        : !componentFresh
+        ? ConnectionStateKind.stale
         : reported == true
         ? ConnectionStateKind.online
         : ConnectionStateKind.unknown;
