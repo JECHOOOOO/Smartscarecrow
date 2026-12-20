@@ -13,6 +13,7 @@ from services.cloud_sync import (
     sync_pending,
 )
 from services.firebase_service import FirebaseService
+from services.telemetry_store import read_telemetry_dict, telemetry_change_significant
 from services.webrtc_streamer import WebRTCManager
 
 ROOT = Path(__file__).resolve().parent
@@ -129,6 +130,9 @@ def main():
     last_report_sync = 0.0
     last_latest_mtime_ns = -1
     latest_json_path = ROOT / 'live/latest.json'
+    telemetry_json_path = ROOT / 'live/telemetry.json'
+    last_telemetry_mtime_ns = -1
+    last_pushed_telemetry: dict | None = None
     last_state_push = 0.0
     webrtc_status = 'ACTIVE (aiortc)' if webrtc_manager.available else 'STANDBY (install aiortc)'
     print(
@@ -171,20 +175,37 @@ def main():
                     )
                 last_report_sync = now
 
+            telemetry_changed = False
+            try:
+                if telemetry_json_path.is_file():
+                    t_mtime_ns = telemetry_json_path.stat().st_mtime_ns
+                    if t_mtime_ns != last_telemetry_mtime_ns:
+                        last_telemetry_mtime_ns = t_mtime_ns
+                        curr_telemetry = read_telemetry_dict(telemetry_json_path)
+                        if (
+                            telemetry_change_significant(last_pushed_telemetry, curr_telemetry)
+                            and (now - last_state_push) >= 15.0
+                        ):
+                            telemetry_changed = True
+            except OSError:
+                pass
+
             with state_lock:
                 is_live_window = now < live_until
-                should_force = force_state_push
+                should_force = force_state_push or telemetry_changed
                 force_state_push = False
 
             interval = 2.5 if is_live_window else 60.0
             if should_force or (now - last_state_push) >= interval:
                 try:
-                    publish_device_state(
+                    state_doc = publish_device_state(
                         ROOT,
                         service.database,
                         device_id=settings.device_id,
                         include_frame=True,
                     )
+                    if isinstance(state_doc.get('telemetry'), dict):
+                        last_pushed_telemetry = dict(state_doc['telemetry'])
                 except Exception as exc:
                     print(f'Device state publish error: {type(exc).__name__}', flush=True)
                 last_state_push = now

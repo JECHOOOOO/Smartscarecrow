@@ -65,4 +65,67 @@ void main() {
       );
     },
   );
+  test('DHT11 reports notConfigured, online, stale, and disconnected accurately', () {
+    final missing = connectionHealth(
+      checked: true,
+      piOnline: true,
+      telemetry: {'readings_at': now.toIso8601String()},
+      firebase: {},
+      now: now,
+    );
+    expect(
+      missing.firstWhere((item) => item.component == 'DHT11').state,
+      ConnectionStateKind.notConfigured,
+    );
+
+    final online = connectionHealth(
+      checked: true,
+      piOnline: true,
+      telemetry: {
+        'readings_at': now.toIso8601String(),
+        'dht11_readings_at': now.toIso8601String(),
+        'dht11_online': true,
+      },
+      firebase: {},
+      now: now,
+    );
+    expect(
+      online.firstWhere((item) => item.component == 'DHT11').state,
+      ConnectionStateKind.online,
+    );
+
+    final staleDht = connectionHealth(
+      checked: true,
+      piOnline: true,
+      telemetry: {
+        'readings_at': now.toIso8601String(),
+        'dht11_readings_at': now
+            .subtract(const Duration(minutes: 6))
+            .toIso8601String(),
+        'dht11_online': true,
+      },
+      firebase: {},
+      now: now,
+    );
+    expect(
+      staleDht.firstWhere((item) => item.component == 'DHT11').state,
+      ConnectionStateKind.stale,
+    );
+
+    final offline = connectionHealth(
+      checked: true,
+      piOnline: true,
+      telemetry: {
+        'readings_at': now.toIso8601String(),
+        'dht11_readings_at': now.toIso8601String(),
+        'dht11_online': false,
+      },
+      firebase: {},
+      now: now,
+    );
+    expect(
+      offline.firstWhere((item) => item.component == 'DHT11').state,
+      ConnectionStateKind.disconnected,
+    );
+  });
 }

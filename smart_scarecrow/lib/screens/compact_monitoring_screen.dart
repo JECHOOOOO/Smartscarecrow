@@ -134,18 +134,27 @@ class CompactMonitoringScreen extends StatelessWidget {
             .where((item) => item.requiresAttention)
             .toList();
         final now = DateTime.now();
-        final timestamp = DateTime.tryParse(
-          service.telemetry['readings_at']?.toString() ?? '',
+        final dhtTimestamp = DateTime.tryParse(
+          (service.telemetry['dht11_readings_at'] ??
+                  service.telemetry['readings_at'])
+              ?.toString() ??
+              '',
         );
-        final fresh =
+        final dhtFresh =
             service.isEffectivelyConnected &&
-            timestamp != null &&
-            !timestamp.isAfter(now.add(const Duration(minutes: 1))) &&
-            now.difference(timestamp) < const Duration(minutes: 5);
-        String reading(String key, String unit) =>
-            fresh && service.telemetry[key] is num
-            ? '${service.telemetry[key]}$unit'
-            : 'Unavailable';
+            service.telemetry['dht11_online'] != false &&
+            dhtTimestamp != null &&
+            !dhtTimestamp.isAfter(now.add(const Duration(minutes: 1))) &&
+            now.difference(dhtTimestamp) < const Duration(minutes: 5);
+        String reading(String key, String unit) {
+          final raw = service.telemetry[key];
+          if (!dhtFresh || raw is! num) return 'Unavailable';
+          final value = raw.toDouble();
+          final formatted = value == value.roundToDouble()
+              ? value.round().toString()
+              : value.toStringAsFixed(1);
+          return '$formatted$unit';
+        }
         final widgets = <Widget>[];
         if (tab == 0) {
           widgets.add(

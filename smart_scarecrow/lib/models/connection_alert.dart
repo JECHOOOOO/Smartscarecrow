@@ -10,6 +10,13 @@ class ConnectionAlert {
       state == ConnectionStateKind.stale;
 }
 
+bool _isFreshTimestamp(dynamic raw, DateTime now) {
+  final timestamp = DateTime.tryParse(raw?.toString() ?? '');
+  return timestamp != null &&
+      !timestamp.isAfter(now.add(const Duration(minutes: 1))) &&
+      now.difference(timestamp) < const Duration(minutes: 5);
+}
+
 List<ConnectionAlert> connectionHealth({
   required bool checked,
   required bool piOnline,
@@ -32,16 +39,15 @@ List<ConnectionAlert> connectionHealth({
           : 'Cannot reach Pi. Check power and same-Wi-Fi connection.',
     ),
   ];
-  final timestamp = DateTime.tryParse(
-    telemetry['readings_at']?.toString() ?? '',
+  final fresh = _isFreshTimestamp(telemetry['readings_at'], now);
+  final dhtFresh = _isFreshTimestamp(
+    telemetry['dht11_readings_at'] ?? telemetry['readings_at'],
+    now,
   );
-  final fresh =
-      timestamp != null &&
-      !timestamp.isAfter(now) &&
-      now.difference(timestamp) < const Duration(minutes: 5);
   for (final entry in {
     'ESP32': 'esp32_online',
     'Camera': 'camera_online',
+    'DHT11': 'dht11_online',
     'HuskyLens': 'huskylens_online',
     'Sprayer': 'sprayer_online',
     'Solar monitor': 'solar_online',
@@ -53,11 +59,12 @@ List<ConnectionAlert> connectionHealth({
               entry.value,
             )) ||
         reported is bool;
+    final componentFresh = entry.value == 'dht11_online' ? dhtFresh : fresh;
     final state = !configured
         ? ConnectionStateKind.notConfigured
         : !piOnline
         ? ConnectionStateKind.unknown
-        : !fresh
+        : !componentFresh
         ? ConnectionStateKind.stale
         : reported == false
         ? ConnectionStateKind.disconnected

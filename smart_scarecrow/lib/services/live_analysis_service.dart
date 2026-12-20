@@ -280,7 +280,11 @@ class LiveAnalysisService extends ValueNotifier<CropAnalysis> {
       }
       try {
         final response = await _client
-            .get(Uri.parse('$baseUrl/telemetry.json'))
+            .get(
+              Uri.parse(
+                '$baseUrl/telemetry.json${separator}t=${DateTime.now().millisecondsSinceEpoch}',
+              ),
+            )
             .timeout(const Duration(seconds: 3));
         if (response.statusCode == 200) {
           final payload = jsonDecode(utf8.decode(response.bodyBytes));
@@ -293,20 +297,24 @@ class LiveAnalysisService extends ValueNotifier<CropAnalysis> {
           DateTime.now().difference(_lastSnapshot!) >=
               const Duration(minutes: 30)) {
         _lastSnapshot = DateTime.now();
-        final readingsAt = DateTime.tryParse(
-          telemetry['readings_at']?.toString() ?? '',
+        final now = _lastSnapshot!;
+        final dhtReadingsAt = DateTime.tryParse(
+          (telemetry['dht11_readings_at'] ?? telemetry['readings_at'])
+                  ?.toString() ??
+              '',
         );
-        final fresh =
-            readingsAt != null &&
-            DateTime.now().difference(readingsAt).inSeconds >= 0 &&
-            DateTime.now().difference(readingsAt) < const Duration(minutes: 5);
+        final dhtFresh =
+            telemetry['dht11_online'] != false &&
+            dhtReadingsAt != null &&
+            !dhtReadingsAt.isAfter(now.add(const Duration(minutes: 1))) &&
+            now.difference(dhtReadingsAt) < const Duration(minutes: 5);
         monitoringHistory.insert(0, {
           'recorded_at': _lastSnapshot!.toIso8601String(),
           'classification': result.classification,
           'analysis_id': result.analysisId,
-          'temperature': fresh ? telemetry['temperature'] : null,
-          'humidity': fresh ? telemetry['humidity'] : null,
-          'readings_at': telemetry['readings_at'],
+          'temperature': dhtFresh ? telemetry['temperature'] : null,
+          'humidity': dhtFresh ? telemetry['humidity'] : null,
+          'readings_at': telemetry['dht11_readings_at'] ?? telemetry['readings_at'],
         });
         if (monitoringHistory.length > 500) monitoringHistory.removeLast();
       }

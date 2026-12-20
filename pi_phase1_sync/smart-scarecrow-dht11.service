@@ -1,0 +1,17 @@
+[Unit]
+Description=Smart Scarecrow DHT11 temperature and humidity sensor daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rpi
+SupplementaryGroups=gpio
+WorkingDirectory=/home/rpi/smart-scarecrow-phase1
+ExecStart=/home/rpi/smart-scarecrow-phase1/.venv/bin/python -u /home/rpi/smart-scarecrow-phase1/dht11_sensor.py --gpio 17 --live-dir /home/rpi/smart-scarecrow-phase1/live --interval 10
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

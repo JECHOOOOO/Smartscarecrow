@@ -53,4 +53,40 @@ void main() {
     expect(find.text('HEALTHY'), findsWidgets);
     expect(find.text('PEST INFESTED'), findsNothing);
   });
+
+  testWidgets('dashboard displays live DHT11 temperature and humidity cards', (
+    tester,
+  ) async {
+    final prevConnected = liveAnalysisService.isConnected;
+    final prevTelemetry = Map<String, dynamic>.from(
+      liveAnalysisService.telemetry,
+    );
+    addTearDown(() {
+      liveAnalysisService.isConnected = prevConnected;
+      liveAnalysisService.telemetry = prevTelemetry;
+    });
+
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    liveAnalysisService.isConnected = true;
+    liveAnalysisService.telemetry = {
+      'temperature': 29.5,
+      'humidity': 68.0,
+      'dht11_online': true,
+      'dht11_readings_at': nowIso,
+      'readings_at': nowIso,
+      'configured_components': ['dht11_online'],
+    };
+
+    await tester.pumpWidget(const SmartScarecrowApp());
+    expect(find.text('29.5 °C'), findsOneWidget);
+    expect(find.text('68 %'), findsOneWidget);
+
+    liveAnalysisService.telemetry = {
+      ...liveAnalysisService.telemetry,
+      'dht11_online': false,
+    };
+    liveAnalysisService.notifyListeners();
+    await tester.pump();
+    expect(find.text('Unavailable'), findsNWidgets(2));
+  });
 }
