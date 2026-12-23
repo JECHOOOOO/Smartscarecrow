@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/crop_analysis.dart';
 import '../services/live_analysis_service.dart';
 import '../widgets/analysis_image.dart';
+import '../widgets/huskylens_card.dart';
 import '../widgets/treatment_days.dart';
 import '../models/treatment.dart';
 import '../widgets/nature_scaffold.dart';
@@ -228,10 +229,9 @@ class MonitoringScreen extends StatelessWidget {
           ]),
         );
         if (hasAnalysis) children.add(analysisCard(analysis));
+        children.add(HuskyLensCard(service: service));
         children.add(
-          section('Bird Detection & Deterrence', [
-            row('HuskyLens', 'Not connected'),
-            row('Bird detection', 'Unknown • no hardware data'),
+          section('Bird Deterrence', [
             row('Bird deterrent', 'Not reported'),
             row('Rotating head', 'Not reported'),
             row('Head angle', reading('head_angle', '°')),

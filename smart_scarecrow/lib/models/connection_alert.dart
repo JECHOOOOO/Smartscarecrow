@@ -65,6 +65,9 @@ List<ConnectionAlert> connectionHealth({
             )) ||
         reported is bool;
     final componentFresh = switch (entry.value) {
+      'huskylens_online' => sensorIsFresh(
+        telemetry['huskylens_readings_at'], now, viaCloud: viaCloud,
+      ),
       'dht22_online' => sensorIsFresh(
         telemetry['dht22_readings_at'], now, viaCloud: viaCloud,
       ),
