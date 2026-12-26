@@ -4,36 +4,66 @@ import 'package:smart_scarecrow/services/live_analysis_service.dart';
 import 'package:smart_scarecrow/widgets/huskylens_card.dart';
 
 void main() {
-  testWidgets(
-    'IDs need labels, unknown objects and stale results stay separate',
-    (tester) async {
-      final service = LiveAnalysisService()..isConnected = true;
-      service.telemetry = {
-        'huskylens_online': true,
-        'huskylens_readings_at': DateTime.now().toUtc().toIso8601String(),
-        'huskylens_learned': 1,
-        'huskylens_ids': [1, 1, 0],
-      };
-      Future<void> draw() => tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(body: HuskyLensCard(service: service)),
-        ),
-      );
-      await draw();
-      expect(find.textContaining('ID 1 × 2'), findsOneWidget);
-      expect(find.textContaining('Unmarked object'), findsOneWidget);
-      expect(find.textContaining('Person ·'), findsNothing);
-      await tester.tap(find.text('Match IDs to labels'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Unassigned'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Bird').last);
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Bird · ID 1 × 2'), findsOneWidget);
-      service.telemetry['huskylens_readings_at'] = '2020-01-01T00:00:00Z';
-      await draw();
-      expect(find.textContaining('Bird ·'), findsNothing);
-      expect(find.text('Waiting'), findsOneWidget);
-    },
+  late LiveAnalysisService service;
+  Future<void> draw(WidgetTester tester) => tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(body: HuskyLensCard(service: service)),
+    ),
   );
+  setUp(() {
+    service = LiveAnalysisService()..isConnected = true;
+    service.telemetry = {
+      'huskylens_online': true,
+      'esp32_online': true,
+      'huskylens_readings_at': DateTime.now().toUtc().toIso8601String(),
+      'huskylens_learned': 2,
+      'huskylens_ids': [0, 2],
+    };
+  });
+  testWidgets('Quiet without birds, offline, and for stale or other IDs', (
+    tester,
+  ) async {
+    await draw(tester);
+    expect(find.byType(Text), findsNothing);
+    service.telemetry['huskylens_ids'] = [1];
+    service.telemetry['huskylens_online'] = false;
+    await draw(tester);
+    expect(find.byType(Text), findsNothing);
+    service.telemetry['huskylens_online'] = true;
+    service.telemetry['huskylens_readings_at'] = '2020-01-01T00:00:00Z';
+    await draw(tester);
+    expect(find.byType(Text), findsNothing);
+  });
+  testWidgets('One notification, no placeholder zone or ID controls, expires', (
+    tester,
+  ) async {
+    service.telemetry['huskylens_ids'] = [1, 1];
+    service.telemetry['huskylens_zone'] = 'Unassigned';
+    await draw(tester);
+    expect(find.text('Bird detected'), findsOneWidget);
+    expect(find.byType(Text), findsNWidgets(2));
+    expect(find.byType(ExpansionTile), findsNothing);
+    await tester.pump(const Duration(seconds: 6));
+    await draw(tester);
+    expect(find.byType(Text), findsNothing);
+  });
+  testWidgets('Brief recent cloud sighting includes assigned zone', (
+    tester,
+  ) async {
+    service.isConnected = false;
+    service.isCloudPiOnline = true;
+    service.telemetry.addAll({
+      'huskylens_ids': [],
+      'huskylens_last_ids': [1],
+      'huskylens_last_at': DateTime.now()
+          .subtract(const Duration(seconds: 14))
+          .toUtc()
+          .toIso8601String(),
+      'huskylens_zone': 'Zone 2',
+    });
+    await draw(tester);
+    expect(find.text('Bird detected · Zone 2'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+    expect(find.byType(Text), findsNothing);
+  });
 }
