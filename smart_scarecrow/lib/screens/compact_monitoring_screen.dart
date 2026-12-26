@@ -189,7 +189,6 @@ class CompactMonitoringScreen extends StatelessWidget {
                         ),
                     ],
                   ),
-                  Wrap(spacing: 8, children: [
                   TextButton(
                     onPressed: () => details(
                       context,
@@ -197,8 +196,6 @@ class CompactMonitoringScreen extends StatelessWidget {
                     ),
                     child: const Text('Component status'),
                   ),
-                  const PiWifiButton(),
-                  ]),
                 ],
               ),
             ),
@@ -460,27 +457,44 @@ class CompactMonitoringScreen extends StatelessWidget {
         }
         return NatureScaffold(
           title: tab == 0 ? 'Rice Field Dashboard' : 'Connection Alerts',
-          actions: [
-            IconButton(
-              onPressed: () => _openServerUrlDialog(context),
-              icon: const Icon(Icons.settings_ethernet_rounded),
-              tooltip: 'Set Raspberry Pi / Tunnel URL',
-            ),
-            IconButton(
-              onPressed: service.refresh,
-              icon: const Icon(Icons.refresh),
-              tooltip: 'Refresh status • no Gemini request',
-            ),
-            if (service.cloudModeActive)
-              IconButton(
-                onPressed: () async {
-                  service.stopCloudSync();
-                  await cloudFirestoreService.signOut();
-                },
-                icon: const Icon(Icons.logout_rounded),
-                tooltip: 'Sign out',
-              ),
-          ],
+          actions: tab == 0
+              ? [
+                  Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: TextButtonTheme(
+                      data: TextButtonThemeData(
+                        style: TextButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          iconColor: Colors.white,
+                          minimumSize: const Size(0, 48),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
+                      ),
+                      child: const PiWifiButton(),
+                    ),
+                  ),
+                ]
+              : [
+                  IconButton(
+                    onPressed: () => _openServerUrlDialog(context),
+                    icon: const Icon(Icons.settings_ethernet_rounded),
+                    tooltip: 'Set Raspberry Pi / Tunnel URL',
+                  ),
+                  IconButton(
+                    onPressed: service.refresh,
+                    icon: const Icon(Icons.refresh),
+                    tooltip: 'Refresh status • no Gemini request',
+                  ),
+                  if (service.cloudModeActive)
+                    IconButton(
+                      onPressed: () async {
+                        service.stopCloudSync();
+                        await cloudFirestoreService.signOut();
+                      },
+                      icon: const Icon(Icons.logout_rounded),
+                      tooltip: 'Sign out',
+                    ),
+                ],
           body: ListView(
             padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
             children: widgets,
