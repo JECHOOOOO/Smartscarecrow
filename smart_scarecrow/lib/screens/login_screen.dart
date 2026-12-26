@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../services/cloud_firestore_service.dart';
+import '../widgets/pi_wifi_button.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -218,6 +219,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 : 'Need an account? Create Account',
                           ),
                         ),
+                        const PiWifiButton(),
                       ],
                     ),
                   ),

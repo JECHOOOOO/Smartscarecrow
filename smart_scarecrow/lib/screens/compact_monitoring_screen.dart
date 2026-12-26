@@ -6,6 +6,7 @@ import '../services/live_analysis_service.dart';
 import '../widgets/analysis_image.dart';
 import '../widgets/live_camera_card.dart';
 import '../widgets/huskylens_card.dart';
+import '../widgets/pi_wifi_button.dart';
 import '../widgets/upload_analysis_button.dart';
 import 'monitoring_screen.dart';
 import '../widgets/nature_scaffold.dart';
@@ -188,6 +189,7 @@ class CompactMonitoringScreen extends StatelessWidget {
                         ),
                     ],
                   ),
+                  Wrap(spacing: 8, children: [
                   TextButton(
                     onPressed: () => details(
                       context,
@@ -195,6 +197,8 @@ class CompactMonitoringScreen extends StatelessWidget {
                     ),
                     child: const Text('Component status'),
                   ),
+                  const PiWifiButton(),
+                  ]),
                 ],
               ),
             ),
