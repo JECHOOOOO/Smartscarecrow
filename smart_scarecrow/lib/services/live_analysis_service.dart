@@ -93,6 +93,38 @@ class LiveAnalysisService extends ValueNotifier<CropAnalysis> {
 
   String? lastError;
   final List<CropAnalysis> analysisHistory = [];
+  String? _uploadId;
+  CropAnalysis? _uploadResult;
+  String? uploadName;
+  bool get awaitingUpload => _uploadId != null && _uploadResult == null;
+  CropAnalysis? get uploadResult => _uploadResult;
+
+  void _matchUpload(Iterable<CropAnalysis> reports) {
+    if (_uploadId == null) return;
+    for (final report in reports) {
+      if (report.uploadId == _uploadId) {
+        if (_uploadResult == null || report.imageBytes != null) {
+          _uploadResult = report;
+        }
+        break;
+      }
+    }
+  }
+
+  void _selectUpload(String id, String name) {
+    _uploadId = id;
+    uploadName = name;
+    _uploadResult = null;
+    _matchUpload(analysisHistory);
+    notifyListeners();
+  }
+
+  void showLatestReport() {
+    _uploadId = null;
+    uploadName = null;
+    _uploadResult = null;
+    notifyListeners();
+  }
   final List<Map<String, dynamic>> monitoringHistory = [];
   Map<String, dynamic> telemetry = {};
   DateTime? lastSeen;
@@ -142,6 +174,7 @@ class LiveAnalysisService extends ValueNotifier<CropAnalysis> {
           'checked_at': DateTime.now().toIso8601String(),
         };
         if (records.isNotEmpty) {
+          _matchUpload(records);
           final merged =
               <String, CropAnalysis>{
                   for (final item in analysisHistory) item.analysisId: item,
@@ -275,6 +308,7 @@ class LiveAnalysisService extends ValueNotifier<CropAnalysis> {
         throw const FormatException('Live feed is not a JSON object.');
       }
       final result = CropAnalysis.fromLiveJson(decoded, baseUrl: baseUrl);
+      _matchUpload([result]);
       isConnected = true;
       lastError = null;
       lastSeen = DateTime.now();
@@ -434,12 +468,13 @@ class LiveAnalysisService extends ValueNotifier<CropAnalysis> {
         );
       }
       final b64 = base64Encode(bytes);
-      await cloudFirestoreService.sendCommand(
+      final id = await cloudFirestoreService.sendCommand(
         type: 'upload_analyze',
         imageBase64: b64,
         filename: filename,
       );
-      return 'Image ($filename) sent via Cloud Firestore for Gemini analysis.';
+      _selectUpload(id, filename);
+      return 'Image queued for analysis.';
     }
     final base = baseUrl.endsWith('/')
         ? baseUrl.substring(0, baseUrl.length - 1)
@@ -455,6 +490,11 @@ class LiveAnalysisService extends ValueNotifier<CropAnalysis> {
     if (response.statusCode == 200 &&
         decoded is Map<String, dynamic> &&
         decoded['ok'] == true) {
+      final id = decoded['upload_id'];
+      if (id is! String || id.isEmpty) {
+        throw StateError('Upload received without a tracking ID. Check History.');
+      }
+      _selectUpload(id, filename);
       return decoded['message']?.toString() ??
           'Image ($filename) uploaded for Gemini analysis.';
     }
@@ -517,6 +557,7 @@ class LiveAnalysisService extends ValueNotifier<CropAnalysis> {
                 ),
               )
               .toList();
+          _matchUpload(records);
           final merged =
               <String, CropAnalysis>{
                   for (final item in analysisHistory) item.analysisId: item,

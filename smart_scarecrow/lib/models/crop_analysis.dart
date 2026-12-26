@@ -6,6 +6,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 class CropAnalysis {
   const CropAnalysis({
     required this.analysisId,
+    this.uploadId,
     this.imageAsset,
     this.imageUrl,
     this.imageBytes,
@@ -22,6 +23,7 @@ class CropAnalysis {
   });
 
   final String analysisId;
+  final String? uploadId;
   String get displayAnalysisId => readableId(analysisId);
 
   static String readableId(String id) {
@@ -80,6 +82,7 @@ class CropAnalysis {
     final base = baseUrl.endsWith('/') ? baseUrl : '$baseUrl/';
     return CropAnalysis(
       analysisId: json['analysis_id'] as String,
+      uploadId: json['upload_id'] as String?,
       imageUrl: Uri.parse(base).resolve(imagePath).toString(),
       isRiceField: isRiceField,
       classification: classification,
@@ -143,6 +146,7 @@ class CropAnalysis {
 
     return CropAnalysis(
       analysisId: data['analysis_id']?.toString() ?? docId,
+      uploadId: data['upload_id'] as String?,
       imageBytes: previewBytes,
       isRiceField: isRiceField,
       classification: classification,

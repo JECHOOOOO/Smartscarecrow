@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -19,6 +20,45 @@ Map<String, dynamic> livePayload() => {
 };
 
 void main() {
+  test('only the requested upload stays selected across camera updates', () async {
+    var response = livePayload();
+    var requestId = 'my-upload';
+    final service = LiveAnalysisService(
+      baseUrl: 'http://pi:8080',
+      client: MockClient((request) async {
+        final body = switch (request.url.path) {
+          '/api/upload' => {'ok': true, 'upload_id': requestId},
+          '/history.json' => [],
+          '/latest.json' => response,
+          _ => <String, dynamic>{},
+        };
+        return http.Response.bytes(utf8.encode(jsonEncode(body)), 200);
+      }),
+    );
+    addTearDown(service.dispose);
+    Future<String> upload() => service.uploadImageForAnalysis(
+      Uint8List(10), filename: 'rice.jpg', mimeType: 'image/jpeg',
+    );
+    await upload();
+    await service.refresh();
+    expect(service.awaitingUpload, isTrue);
+    response = livePayload()..['upload_id'] = 'another-client';
+    await service.refresh();
+    expect(service.uploadResult, isNull);
+    response = livePayload()..['upload_id'] = requestId;
+    await service.refresh();
+    response = livePayload()..['analysis_id'] = 'camera';
+    await service.refresh();
+    expect(service.value.analysisId, 'camera');
+    expect(service.uploadResult?.uploadId, 'my-upload');
+    requestId = 'second';
+    await upload();
+    expect(service.awaitingUpload, isTrue);
+    expect(service.uploadResult, isNull);
+    service.showLatestReport();
+    expect(service.awaitingUpload, isFalse);
+    expect(service.uploadName, isNull);
+  });
   test('loads saved history without invoking an AI endpoint', () async {
     final old = livePayload()..['analysis_id'] = 'old-001';
     final client = MockClient((request) async {

@@ -50,7 +50,7 @@ class _UploadAnalysisButtonState extends State<UploadAnalysisButton> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('$message Result will appear in ~5–10 seconds.'),
+          content: Text(message),
         ),
       );
     } catch (error) {

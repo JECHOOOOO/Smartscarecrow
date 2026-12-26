@@ -129,8 +129,9 @@ class CompactMonitoringScreen extends StatelessWidget {
     if (tab > 1) return MonitoringScreen(tab: tab);
     return ValueListenableBuilder<CropAnalysis>(
       valueListenable: liveAnalysisService,
-      builder: (context, analysis, _) {
+      builder: (context, latest, _) {
         final service = liveAnalysisService;
+        final analysis = service.uploadResult ?? latest;
         final health = service.connectionAlerts;
         final failures = health
             .where((item) => item.requiresAttention)
@@ -270,7 +271,30 @@ class CompactMonitoringScreen extends StatelessWidget {
                     style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
                   ),
                   const SizedBox(height: 12),
-                  if (analysis.isLive) ...[
+                  if (service.uploadName != null) ...[
+                    Row(
+                      children: [
+                        const Icon(Icons.upload_file, size: 18),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text(service.uploadName!,
+                            maxLines: 1, overflow: TextOverflow.ellipsis)),
+                        TextButton(
+                          onPressed: service.showLatestReport,
+                          child: const Text('Show latest'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  if (service.awaitingUpload) ...[
+                    const LinearProgressIndicator(),
+                    const SizedBox(height: 12),
+                    Text(service.isEffectivelyConnected
+                        ? 'Waiting for analysis of your upload…'
+                        : 'Waiting for the Pi to reconnect…'),
+                    const SizedBox(height: 12),
+                    UploadAnalysisButton(connected: service.isEffectivelyConnected),
+                  ] else if (analysis.isLive) ...[
                     ClipRRect(
                       borderRadius: BorderRadius.circular(16),
                       child: AspectRatio(
@@ -334,7 +358,7 @@ class CompactMonitoringScreen extends StatelessWidget {
                               children: [
                                 AspectRatio(
                                   aspectRatio: 4 / 3,
-                                  child: AnalysisImage(analysis: analysis),
+                                  child: AnalysisImage(analysis: analysis, fit: BoxFit.contain),
                                 ),
                                 const SizedBox(height: 16),
                                 const MonitoringScreen(
@@ -369,8 +393,8 @@ class CompactMonitoringScreen extends StatelessWidget {
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
                   ),
                   Text(
-                    analysis.isLive &&
-                            analysis.classification == 'PEST_INFESTED'
+                    latest.isLive &&
+                            latest.classification == 'PEST_INFESTED'
                         ? 'AI crop-damage result available'
                         : 'No current AI crop-damage target',
                   ),
