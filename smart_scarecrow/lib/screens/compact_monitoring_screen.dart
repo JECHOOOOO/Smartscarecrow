@@ -307,6 +307,7 @@ class CompactMonitoringScreen extends StatelessWidget {
                     Text('Confidence: ${analysis.confidence}%'),
                     const SizedBox(height: 6),
                     Text(
+                      '${analysis.capturedAt == null ? "" : "${analysis.captureLabel}: ${analysis.capturedAt!.toLocal().toString().split('.').first}\n"}'
                       'Analyzed: ${analysis.analyzedAt.toLocal().toString().split('.').first}',
                       style: const TextStyle(
                         fontSize: 12,

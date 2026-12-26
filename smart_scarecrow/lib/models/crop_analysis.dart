@@ -16,6 +16,8 @@ class CropAnalysis {
     required this.visibleEvidence,
     required this.source,
     required this.analyzedAt,
+    this.capturedAt,
+    this.captureClock,
     this.isLive = false,
   });
 
@@ -38,6 +40,11 @@ class CropAnalysis {
   final List<String> visibleEvidence;
   final String source;
   final DateTime analyzedAt;
+  final DateTime? capturedAt;
+  final String? captureClock;
+  String get captureLabel => captureClock == 'unverified'
+      ? 'Captured (time unverified)'
+      : captureClock == 'estimated' ? 'Captured (estimated)' : 'Captured';
   final bool isLive;
 
   factory CropAnalysis.fromLiveJson(
@@ -80,6 +87,8 @@ class CropAnalysis {
       reason: json['reason'] as String,
       visibleEvidence: evidence.map((item) => item.toString()).toList(),
       source: json['source']?.toString() ?? 'Raspberry Pi · Gemini Vision',
+      capturedAt: DateTime.tryParse(json['captured_at']?.toString() ?? ''),
+      captureClock: json['capture_clock'] as String?,
       analyzedAt:
           DateTime.tryParse(json['analyzed_at']?.toString() ?? '') ??
           DateTime.now(),
@@ -141,6 +150,10 @@ class CropAnalysis {
       reason: data['reason'] as String,
       visibleEvidence: evidence.map((item) => item.toString()).toList(),
       source: 'Cloud Firestore · Gemini Vision',
+      capturedAt: data['captured_at'] is Timestamp
+          ? (data['captured_at'] as Timestamp).toDate()
+          : DateTime.tryParse(data['captured_at']?.toString() ?? ''),
+      captureClock: data['capture_clock'] as String?,
       analyzedAt: analyzedAt,
       isLive: true,
     );

@@ -70,6 +70,7 @@ class MonitoringScreen extends StatelessWidget {
       ),
     ),
     row('Confidence', '${a.confidence}%'),
+    if (a.capturedAt != null) row(a.captureLabel, time(a.capturedAt!)),
     row('Analysis time', time(a.analyzedAt)),
     row('Analysis ID', a.displayAnalysisId),
   ]);
