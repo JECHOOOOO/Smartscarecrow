@@ -28,8 +28,8 @@ class _WifiPage extends StatefulWidget {
 }
 
 class _WifiState extends State<_WifiPage> {
-  final pin = TextEditingController();
-  String code = '', note = '', current = '', ip = '';
+  bool loaded = false;
+  String note = '', current = '', ip = '';
   bool enabled = true,
       pending = false,
       joining = false,
@@ -38,9 +38,14 @@ class _WifiState extends State<_WifiPage> {
   List<Map<String, dynamic>> networks = [];
   Timer? timer;
   @override
+  void initState() {
+    super.initState();
+    request('scan');
+  }
+
+  @override
   void dispose() {
     timer?.cancel();
-    pin.dispose();
     super.dispose();
   }
 
@@ -49,7 +54,6 @@ class _WifiState extends State<_WifiPage> {
     Map<String, dynamic> args = const {},
   ]) async {
     if (pending) return;
-    final secret = code.isEmpty ? pin.text : code;
     setState(() {
       pending = true;
       offline = false;
@@ -63,21 +67,19 @@ class _WifiState extends State<_WifiPage> {
               'Content-Type': 'application/json',
               if (!kIsWeb) 'Origin': 'http://10.42.27.1:8787',
             },
-            body: jsonEncode({'code': secret, ...args}),
+            body: jsonEncode(args),
           )
           .timeout(const Duration(seconds: 16));
       if (!mounted) return;
       final d = jsonDecode(utf8.decode(response.bodyBytes));
       if (response.statusCode >= 400) {
-        if (response.statusCode == 401) code = '';
         note = d['error'] ?? 'Unable to access Pi Wi-Fi.';
         return;
       }
-      code = secret;
-      pin.clear();
       note = d['message'] ?? '';
       joining = response.statusCode == 202 || (joining && d['busy'] == true);
       if (d['networks'] != null) {
+        loaded = true;
         current = d['name'];
         ip = d['ip'];
         enabled = d['enabled'] ?? true;
@@ -94,7 +96,7 @@ class _WifiState extends State<_WifiPage> {
       if (mounted) {
         setState(() => pending = false);
         timer?.cancel();
-        if (code.isNotEmpty && enabled && !editing) {
+        if ((enabled || offline) && !editing) {
           timer = Timer(Duration(seconds: joining ? 4 : 35), () {
             if (mounted &&
                 ModalRoute.of(context)?.isCurrent == true &&
@@ -238,7 +240,6 @@ class _WifiState extends State<_WifiPage> {
   );
   @override
   Widget build(BuildContext context) {
-    final unlocked = code.isNotEmpty;
     final nearby = networks.where(
       (n) => n['missing'] != true && n['name'] != current,
     );
@@ -249,7 +250,7 @@ class _WifiState extends State<_WifiPage> {
       appBar: AppBar(
         title: const Text('Pi Wi-Fi'),
         actions: [
-          if (unlocked && enabled)
+          if (enabled || offline)
             IconButton(
               tooltip: 'Scan again',
               onPressed: pending || joining ? null : () => request('scan'),
@@ -267,35 +268,12 @@ class _WifiState extends State<_WifiPage> {
               children: [
                 if (pending || joining)
                   const LinearProgressIndicator(minHeight: 2),
-                if (!unlocked)
-                  Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const Text(
-                          'Connect to the SmartScarecrow hotspot to view nearby networks.',
-                        ),
-                        const SizedBox(height: 18),
-                        TextField(
-                          controller: pin,
-                          obscureText: true,
-                          keyboardType: TextInputType.number,
-                          maxLength: 8,
-                          decoration: const InputDecoration(
-                            labelText: 'Pi setup code',
-                            prefixIcon: Icon(Icons.lock_outline),
-                          ),
-                          onSubmitted: (_) => request('scan'),
-                        ),
-                        FilledButton(
-                          onPressed: pending ? null : () => request('scan'),
-                          child: Text(pending ? 'Scanning…' : 'View networks'),
-                        ),
-                      ],
-                    ),
+                if (!loaded && pending)
+                  const Padding(
+                    padding: EdgeInsets.all(20),
+                    child: Text('Scanning from the Pi…'),
                   ),
-                if (unlocked)
+                if (loaded && !offline)
                   SwitchListTile(
                     title: const Text('Use Wi-Fi'),
                     subtitle: const Text('SmartScarecrow hotspot stays on'),
@@ -319,7 +297,7 @@ class _WifiState extends State<_WifiPage> {
                   ),
                   const Center(child: SelectableText(piWifiUrl)),
                 ],
-                if (unlocked && enabled) ...[
+                if (loaded && enabled && !offline) ...[
                   if (current.isNotEmpty)
                     row(
                       networks.firstWhere(
