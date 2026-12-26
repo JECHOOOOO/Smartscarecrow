@@ -28,6 +28,8 @@ class _WifiPage extends StatefulWidget {
 }
 
 class _WifiState extends State<_WifiPage> {
+  final peer = WifiPeer();
+  bool local = false;
   bool loaded = false;
   String note = '', current = '', ip = '';
   bool enabled = true,
@@ -46,7 +48,91 @@ class _WifiState extends State<_WifiPage> {
   @override
   void dispose() {
     timer?.cancel();
+    peer.close();
     super.dispose();
+  }
+
+  Future<Map<String, dynamic>> localCall(
+    String action,
+    Map<String, dynamic> args,
+  ) async {
+    final response = await http
+        .post(
+          Uri.parse('$piWifiUrl$action'),
+          headers: {
+            'Content-Type': 'application/json',
+            if (!kIsWeb) 'Origin': 'http://10.42.27.1:8787',
+          },
+          body: jsonEncode(args),
+        )
+        .timeout(Duration(seconds: action == 'status' ? 3 : 16));
+    final data =
+        jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    if (!data.containsKey('networks') &&
+        !data.containsKey('error') &&
+        data['accepted'] != true) {
+      throw StateError('Not the Pi');
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> send(
+    String action,
+    Map<String, dynamic> args,
+  ) async {
+    // Never replay a state-changing request when the connection drops.
+    if (action != 'scan' && action != 'status') {
+      return local ? localCall(action, args) : peer.call(action, args);
+    }
+    if (peer.connected || (!local && peer.available)) {
+      try {
+        final data = await peer.call(action, args);
+        local = false;
+        return data;
+      } catch (_) {
+        if (!mounted) rethrow;
+      }
+    }
+    try {
+      if (!local) await localCall('status', {});
+      local = true;
+      return await localCall(action, args);
+    } catch (_) {
+      final wasLocal = local;
+      local = false;
+      if (wasLocal && mounted && peer.available) return peer.call(action, args);
+      rethrow;
+    }
+  }
+
+  Future<void> disconnect() async {
+    editing = true;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Disconnect from $current?'),
+        content: const Text(
+          'To switch directly, cancel and select another network. Disconnecting may interrupt this screen until your device is on the SmartScarecrow hotspot.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Disconnect'),
+          ),
+        ],
+      ),
+    );
+    editing = false;
+    if (!mounted) return;
+    if (ok == true) {
+      await request('disconnect');
+    } else {
+      await request('status');
+    }
   }
 
   Future<void> request(
@@ -60,24 +146,14 @@ class _WifiState extends State<_WifiPage> {
       if (action != 'status') note = '';
     });
     try {
-      final response = await http
-          .post(
-            Uri.parse('$piWifiUrl$action'),
-            headers: {
-              'Content-Type': 'application/json',
-              if (!kIsWeb) 'Origin': 'http://10.42.27.1:8787',
-            },
-            body: jsonEncode(args),
-          )
-          .timeout(const Duration(seconds: 16));
+      final d = await send(action, args);
       if (!mounted) return;
-      final d = jsonDecode(utf8.decode(response.bodyBytes));
-      if (response.statusCode >= 400) {
+      if (d['error'] != null) {
         note = d['error'] ?? 'Unable to access Pi Wi-Fi.';
         return;
       }
       note = d['message'] ?? '';
-      joining = response.statusCode == 202 || (joining && d['busy'] == true);
+      joining = d['accepted'] == true || (joining && d['busy'] == true);
       if (d['networks'] != null) {
         loaded = true;
         current = d['name'];
@@ -89,21 +165,31 @@ class _WifiState extends State<_WifiPage> {
     } catch (_) {
       if (mounted) {
         offline = true;
+        joining = false;
         note =
-            'Join SmartScarecrow and allow local network access. If your browser blocks it, use offline setup.';
+            'Pi unreachable. Check power and network access. Without internet, use the SmartScarecrow hotspot and tap refresh.';
       }
     } finally {
       if (mounted) {
         setState(() => pending = false);
         timer?.cancel();
-        if ((enabled || offline) && !editing) {
-          timer = Timer(Duration(seconds: joining ? 4 : 35), () {
-            if (mounted &&
-                ModalRoute.of(context)?.isCurrent == true &&
-                WidgetsBinding.instance.lifecycleState ==
-                    AppLifecycleState.resumed)
-              request(joining ? 'status' : 'scan');
-          });
+        if ((enabled || offline || !loaded) && !editing) {
+          timer = Timer(
+            Duration(
+              seconds: joining
+                  ? 4
+                  : offline
+                  ? 10
+                  : 35,
+            ),
+            () {
+              if (mounted &&
+                  ModalRoute.of(context)?.isCurrent == true &&
+                  WidgetsBinding.instance.lifecycleState ==
+                      AppLifecycleState.resumed)
+                request(joining ? 'status' : 'scan');
+            },
+          );
         }
       }
     }
@@ -180,7 +266,7 @@ class _WifiState extends State<_WifiPage> {
     final int signal = n['signal'];
     final allowed = n['available'] == true;
     final detail = connected
-        ? 'Connected · $ip'
+        ? (offline ? 'Last connected' : 'Connected · $ip')
         : missing
         ? 'Saved · Not in range'
         : [
@@ -221,8 +307,8 @@ class _WifiState extends State<_WifiPage> {
                 ),
               ],
             ),
-      enabled: allowed || connected,
-      onTap: connected || !allowed || joining || pending
+      enabled: !offline && (allowed || connected),
+      onTap: offline || connected || !allowed || joining || pending
           ? null
           : () => choose(n),
     );
@@ -250,10 +336,10 @@ class _WifiState extends State<_WifiPage> {
       appBar: AppBar(
         title: const Text('Pi Wi-Fi'),
         actions: [
-          if (enabled || offline)
+          if (enabled || offline || !loaded)
             IconButton(
               tooltip: 'Scan again',
-              onPressed: pending || joining ? null : () => request('scan'),
+              onPressed: pending ? null : () => request('scan'),
               icon: const Icon(Icons.refresh),
             ),
         ],
@@ -273,7 +359,7 @@ class _WifiState extends State<_WifiPage> {
                     padding: EdgeInsets.all(20),
                     child: Text('Scanning from the Pi…'),
                   ),
-                if (loaded && !offline)
+                if (loaded && !offline && (local || !enabled))
                   SwitchListTile(
                     title: const Text('Use Wi-Fi'),
                     subtitle: const Text('SmartScarecrow hotspot stays on'),
@@ -290,14 +376,9 @@ class _WifiState extends State<_WifiPage> {
                     ),
                     child: Text(note),
                   ),
-                if (offline) ...[
-                  TextButton(
-                    onPressed: () => openPiWifi(piWifiUrl),
-                    child: const Text('Open offline setup'),
-                  ),
-                  const Center(child: SelectableText(piWifiUrl)),
-                ],
-                if (loaded && enabled && !offline) ...[
+                if (offline && loaded)
+                  section('Last scan · reconnect to make changes'),
+                if (loaded && enabled) ...[
                   if (current.isNotEmpty)
                     row(
                       networks.firstWhere(
@@ -309,6 +390,18 @@ class _WifiState extends State<_WifiPage> {
                         },
                       ),
                       connected: true,
+                    ),
+                  if (current.isNotEmpty && !offline)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 12),
+                        child: TextButton.icon(
+                          onPressed: pending || joining ? null : disconnect,
+                          icon: const Icon(Icons.link_off),
+                          label: const Text('Disconnect'),
+                        ),
+                      ),
                     ),
                   const Divider(height: 1),
                   section('Available networks'),

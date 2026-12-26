@@ -1,7 +1,98 @@
-// ignore: depend_on_referenced_packages
+// ignore_for_file: depend_on_referenced_packages
+import 'dart:async';
+import 'dart:convert';
+import 'dart:js_interop';
 import 'package:web/web.dart' as web;
+import 'cloud_firestore_service.dart';
 
-Future<bool> openPiWifi(String url) async {
-  web.window.open(url, '_blank', 'noopener,noreferrer');
-  return true;
+/// Signaling uses the signed-in account. Network selections and passwords
+/// travel on a separate WebRTC data channel, never in a Firestore document.
+class WifiPeer {
+  web.RTCPeerConnection? _pc;
+  web.RTCDataChannel? _channel;
+  String? _id;
+  bool get connected => _channel?.readyState == 'open';
+  bool get available =>
+      cloudFirestoreService.currentUser != null && web.window.navigator.onLine;
+
+  void close() {
+    _channel?.close();
+    _pc?.close();
+    _pc = null;
+    _channel = null;
+    final id = _id;
+    _id = null;
+    if (id != null) unawaited(cloudFirestoreService.deleteWebRtcSession(id));
+  }
+
+  Future<void> _connect() async {
+    close();
+    final pc = web.RTCPeerConnection(
+      web.RTCConfiguration(
+        iceServers: [
+          web.RTCIceServer(urls: 'stun:stun.l.google.com:19302'.toJS),
+        ].toJS,
+      ),
+    );
+    _pc = pc;
+    final channel = pc.createDataChannel('pi-wifi');
+    _channel = channel;
+    await pc.setLocalDescription().toDart;
+    for (int i = 0; i < 20 && pc.iceGatheringState != 'complete'; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    if (_pc != pc) throw StateError('Closed');
+    final service = cloudFirestoreService;
+    final id = await service.createWebRtcOffer(
+      offerSdp: pc.localDescription!.sdp,
+    );
+    if (_pc != pc) {
+      unawaited(service.deleteWebRtcSession(id));
+      throw StateError('Closed');
+    }
+    _id = id;
+    final answer = await service
+        .streamWebRtcSession(id)
+        .firstWhere((m) => m?['status'] == 'answer' || m?['status'] == 'error')
+        .timeout(const Duration(seconds: 14));
+    if (answer?['status'] != 'answer') throw StateError('Unavailable');
+    await pc
+        .setRemoteDescription(
+          web.RTCSessionDescriptionInit(
+            type: 'answer',
+            sdp: answer!['answer_sdp'] as String,
+          ),
+        )
+        .toDart;
+    for (int i = 0; i < 60 && _pc == pc && !connected; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    if (!connected) throw StateError('No route');
+  }
+
+  Future<Map<String, dynamic>> call(
+    String action,
+    Map<String, dynamic> args,
+  ) async {
+    try {
+      if (!connected) await _connect().timeout(const Duration(seconds: 22));
+      final c = _channel!;
+      final result = Completer<Map<String, dynamic>>();
+      c.onmessage = ((web.MessageEvent e) {
+        if (!result.isCompleted)
+          result.complete(
+            jsonDecode((e.data as JSString).toDart) as Map<String, dynamic>,
+          );
+      }).toJS;
+      c.onclose = ((web.Event _) {
+        if (!result.isCompleted)
+          result.completeError(StateError('Disconnected'));
+      }).toJS;
+      c.send(jsonEncode({'action': action, 'args': args}).toJS);
+      return await result.future.timeout(const Duration(seconds: 20));
+    } catch (_) {
+      close();
+      rethrow;
+    }
+  }
 }
