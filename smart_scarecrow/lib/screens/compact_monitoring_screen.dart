@@ -5,7 +5,6 @@ import '../services/cloud_firestore_service.dart';
 import '../services/live_analysis_service.dart';
 import '../widgets/analysis_image.dart';
 import '../widgets/live_camera_card.dart';
-import '../widgets/huskylens_card.dart';
 import '../widgets/pi_wifi_button.dart';
 import '../widgets/upload_analysis_button.dart';
 import 'monitoring_screen.dart';
@@ -259,7 +258,6 @@ class CompactMonitoringScreen extends StatelessWidget {
               ),
             ),
           );
-          widgets.add(HuskyLensCard(service: service));
           widgets.add(const LiveCameraCard());
           widgets.add(
             card(

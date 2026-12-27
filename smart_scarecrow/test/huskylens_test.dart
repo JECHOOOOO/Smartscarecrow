@@ -47,6 +47,18 @@ void main() {
     await draw(tester);
     expect(find.byType(Text), findsNothing);
   });
+  testWidgets('A single ID1 alert survives a cleared frame and does not replay', (tester) async {
+    service.telemetry['huskylens_ids'] = [];
+    service.telemetry['huskylens_last_ids'] = [1];
+    service.telemetry['huskylens_last_at'] = '2020-01-01T00:00:00Z';
+    service.telemetry['bird_alert_at'] = DateTime.now().toUtc().toIso8601String();
+    await draw(tester);
+    expect(find.text('Bird detected'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+    service.telemetry['huskylens_ids'] = [1];
+    await draw(tester);
+    expect(find.text('Bird detected'), findsNothing);
+  });
   testWidgets('Brief recent cloud sighting includes assigned zone', (
     tester,
   ) async {

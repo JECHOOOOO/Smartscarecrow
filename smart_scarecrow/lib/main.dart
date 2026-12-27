@@ -1,6 +1,7 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'widgets/huskylens_card.dart';
 
 import 'firebase_options.dart';
 import 'screens/compact_monitoring_screen.dart';
@@ -171,7 +172,26 @@ class _MainNavigationState extends State<MainNavigation> {
         .length;
 
     return Scaffold(
-      body: IndexedStack(index: currentIndex, children: screens),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          IndexedStack(index: currentIndex, children: screens),
+          Positioned(
+            top: 88, left: 12, right: 12,
+            child: SafeArea(
+              bottom: false,
+              child: IgnorePointer(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 440),
+                    child: HuskyLensCard(service: liveAnalysisService),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
       bottomNavigationBar: Padding(
         padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
         child: ClipRRect(

@@ -28,10 +28,13 @@ class _HuskyLensCardState extends State<HuskyLensCard> {
     bool bird(dynamic ids) => ids is List && ids.contains(1);
     final current = bird(data['huskylens_ids']);
     final last = bird(data['huskylens_last_ids']);
-    final raw = last
-        ? data['huskylens_last_at']
+    // A single Pi-issued timestamp identifies the same alarm across LAN and cloud.
+    final raw = data.containsKey('bird_alert_at')
+        ? data['bird_alert_at']
         : current
         ? data['huskylens_readings_at']
+        : last
+        ? data['huskylens_last_at']
         : null;
     final stamp = DateTime.tryParse(raw?.toString() ?? '')?.toLocal();
     final ageLimit = Duration(seconds: service.isConnected ? 6 : 25);
@@ -43,10 +46,9 @@ class _HuskyLensCardState extends State<HuskyLensCard> {
         stamp.isAfter(now.add(const Duration(seconds: 2))) ||
         now.difference(stamp) >= ageLimit) {
       _expiry?.cancel();
-      _shown = null;
       return const SizedBox.shrink();
     }
-    if (_shown != stamp) {
+    if (_shown == null || stamp.difference(_shown!) >= const Duration(seconds: 15)) {
       _expiry?.cancel();
       _shown = stamp;
       _expiry = Timer(const Duration(seconds: 6), () {
@@ -95,7 +97,7 @@ class _HuskyLensCardState extends State<HuskyLensCard> {
             ),
             const SizedBox(width: 8),
             Text(
-              stamp.toString().substring(11, 19),
+              _shown!.toString().substring(11, 19),
               style: const TextStyle(color: Color(0xFF704B19)),
             ),
           ],
