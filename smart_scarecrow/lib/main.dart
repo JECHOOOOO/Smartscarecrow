@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'screens/field_watch.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
@@ -103,6 +105,7 @@ class _AuthGate extends StatelessWidget {
             liveAnalysisService.startCloudSync();
           });
         }
+        if (kIsWeb) return FieldWatch(key: ValueKey(user.uid), owner: user.uid);
         return const MainNavigation();
       },
     );

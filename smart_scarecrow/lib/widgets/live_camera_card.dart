@@ -11,7 +11,8 @@ import 'webrtc_stream_view_stub.dart'
     if (dart.library.js_interop) 'webrtc_stream_view_web.dart';
 
 class LiveCameraCard extends StatefulWidget {
-  const LiveCameraCard({super.key});
+  const LiveCameraCard({super.key, this.compact = false});
+  final bool compact;
 
   @override
   State<LiveCameraCard> createState() => _LiveCameraCardState();
@@ -491,9 +492,9 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
         : const Color(0xFF147D61);
 
     return Card(
-      margin: const EdgeInsets.only(bottom: 14),
+      margin: widget.compact ? EdgeInsets.zero : const EdgeInsets.only(bottom: 14),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: widget.compact ? const EdgeInsets.all(12) : const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -507,7 +508,7 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
                 const SizedBox(width: 8),
                 const Expanded(
                   child: Text(
-                    'Live Camera',
+                    'Field camera',
                     style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
                   ),
                 ),
@@ -595,7 +596,7 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
                 ),
               ),
             ),
-            _buildDetectionBar(effectiveConnected),
+            if (!widget.compact) _buildDetectionBar(effectiveConnected),
             const SizedBox(height: 12),
             Wrap(
               spacing: 10,
@@ -685,7 +686,7 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
               ],
             ),
             const SizedBox(height: 6),
-            Text(
+            if (!widget.compact) Text(
               lanConnected
                   ? 'Realtime AI detection runs locally on the Pi (zero Gemini quota). Press Capture & Analyze for rice-field health scan.'
                   : 'Peer-to-peer Live HD video (zero video storage in Firestore). Automatically falls back to snapshots if blocked by network.',

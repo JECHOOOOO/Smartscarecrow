@@ -7,6 +7,7 @@ class CropAnalysis {
   const CropAnalysis({
     required this.analysisId,
     this.uploadId,
+    this.zone,
     this.imageAsset,
     this.imageUrl,
     this.imageBytes,
@@ -24,6 +25,7 @@ class CropAnalysis {
 
   final String analysisId;
   final String? uploadId;
+  final String? zone;
   String get displayAnalysisId => readableId(analysisId);
 
   static String readableId(String id) {
@@ -82,6 +84,7 @@ class CropAnalysis {
     final base = baseUrl.endsWith('/') ? baseUrl : '$baseUrl/';
     return CropAnalysis(
       analysisId: json['analysis_id'] as String,
+      zone: json['zone']?.toString(),
       uploadId: json['upload_id'] as String?,
       imageUrl: Uri.parse(base).resolve(imagePath).toString(),
       isRiceField: isRiceField,
@@ -146,6 +149,7 @@ class CropAnalysis {
 
     return CropAnalysis(
       analysisId: data['analysis_id']?.toString() ?? docId,
+      zone: data['zone']?.toString(),
       uploadId: data['upload_id'] as String?,
       imageBytes: previewBytes,
       isRiceField: isRiceField,

@@ -64,7 +64,7 @@ class CompactMonitoringScreen extends StatelessWidget {
         ),
       );
 
-  void _openServerUrlDialog(BuildContext context) {
+  void openServerUrlDialog(BuildContext context) {
     final controller = TextEditingController(text: liveAnalysisService.baseUrl);
     showDialog<void>(
       context: context,
@@ -499,7 +499,7 @@ class CompactMonitoringScreen extends StatelessWidget {
                 ]
               : [
                   IconButton(
-                    onPressed: () => _openServerUrlDialog(context),
+                    onPressed: () => openServerUrlDialog(context),
                     icon: const Icon(Icons.settings_ethernet_rounded),
                     tooltip: 'Set Raspberry Pi / Tunnel URL',
                   ),
