@@ -14,17 +14,19 @@ import '../widgets/treatment_days.dart';
 import '../widgets/upload_analysis_button.dart';
 import 'compact_monitoring_screen.dart';
 
-const ink = Color(0xff112f26),
-    green = Color(0xff106448),
-    muted = Color(0xff526b61),
-    mint = Color(0xffdef1e7),
-    paper = Color(0xfff2f6f2),
-    amber = Color(0xfffff0cc),
-    gold = Color(0xff854600);
-const gap = SizedBox(height: 12);
+const panel = Color(0xff1b322b),
+    edge = Color(0xff38574b),
+    ink = Color(0xffeffbf2),
+    green = Color(0xffa8ebbc),
+    muted = Color(0xffb4ccc2),
+    mint = Color(0xff1b4b3b),
+    paper = Color(0xff10221e),
+    amber = Color(0xff513917),
+    gold = Color(0xffffd196);
+const gap = SizedBox(height: 14);
 const bold = TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: ink);
 Widget note(String text) =>
-    Text(text, style: const TextStyle(fontSize: 12, color: muted, height: 1.5));
+    Text(text, style: const TextStyle(fontSize: 14, color: muted, height: 1.5));
 Widget title(String t) => Text(
   t,
   style: const TextStyle(
@@ -194,9 +196,9 @@ class _FieldWatchState extends State<FieldWatch> {
         .where((e) => e.requiresAttention)
         .length;
     const icons = [
-      Icons.space_dashboard_outlined,
+      Icons.grid_view_outlined,
       Icons.shield_outlined,
-      Icons.grass_rounded,
+      Icons.spa_outlined,
       Icons.history,
     ];
     const labels = ['Overview', 'Alerts', 'Crop health', 'History'];
@@ -211,7 +213,7 @@ class _FieldWatchState extends State<FieldWatch> {
         final text = Text(
           labels[i],
           style: TextStyle(
-            fontSize: wide ? 14 : 11,
+            fontSize: wide || MediaQuery.sizeOf(context).width > 400 ? 14 : 11,
             fontWeight: FontWeight.w600,
           ),
         );
@@ -222,7 +224,7 @@ class _FieldWatchState extends State<FieldWatch> {
             foregroundColor: i == tab ? green : ink,
             padding: EdgeInsets.symmetric(
               horizontal: wide ? 13 : 1,
-              vertical: 9,
+              vertical: 10,
             ),
           ),
           child: wide
@@ -239,9 +241,9 @@ class _FieldWatchState extends State<FieldWatch> {
       }),
     );
     return Material(
-      color: Colors.white,
+      color: panel,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 13),
         child: col([
           Row(
             children: [
@@ -251,20 +253,31 @@ class _FieldWatchState extends State<FieldWatch> {
                   color: const Color(0xff103e30),
                   borderRadius: BorderRadius.circular(11),
                 ),
-                child: const Icon(
-                  Icons.grass,
-                  color: Color(0xffd7f18d),
-                  size: 22,
+                child: const SizedBox.square(
+                  dimension: 24,
+                  child: CustomPaint(painter: _Wheat()),
                 ),
               ),
               const SizedBox(width: 8),
               const Expanded(child: Text('Smart Scarecrow', style: bold)),
               if (wide) nav,
               if (wide) const Spacer(),
-              const PiWifiButton(),
+              TextButtonTheme(
+                data: TextButtonThemeData(
+                  style: TextButton.styleFrom(
+                    foregroundColor: ink,
+                    side: const BorderSide(color: edge),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    minimumSize: const Size(0, 46),
+                  ),
+                ),
+                child: const PiWifiButton(),
+              ),
             ],
           ),
-          if (!wide) nav,
+          if (!wide) ...[const SizedBox(height: 8), nav],
         ]),
       ),
     );
@@ -285,17 +298,15 @@ class _FieldWatchState extends State<FieldWatch> {
         children: [
           const Icon(Icons.thermostat_rounded, color: Colors.orange, size: 23),
           Text(read('temperature', '°C'), style: bold),
-          const SizedBox(width: 12),
-          const Stack(
-            alignment: Alignment.center,
-            children: [
-              Icon(Icons.water_drop, color: Color(0xff348ed5), size: 29),
-              Padding(
-                padding: EdgeInsets.only(top: 4),
-                child: Icon(Icons.percent, size: 13, color: Colors.white),
-              ),
-            ],
+          const SizedBox(
+            height: 31,
+            child: VerticalDivider(color: edge, width: 20, thickness: 1),
           ),
+          const SizedBox.square(
+            dimension: 31,
+            child: CustomPaint(painter: _Humidity()),
+          ),
+          const SizedBox(width: 3),
           Text(read('humidity', '%'), style: bold),
         ],
       ),
@@ -307,59 +318,186 @@ class _FieldWatchState extends State<FieldWatch> {
     borderRadius: BorderRadius.circular(9),
     child: SizedBox(width: 64, height: 58, child: AnalysisImage(analysis: a)),
   );
-  Widget summary(CropAnalysis? a) => box(
-    col([
-      if (s.uploadName != null)
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'Pinned upload · ${s.uploadName}',
-                overflow: TextOverflow.ellipsis,
+
+  String stamp(DateTime time, {bool full = false}) {
+    final t = time.toUtc().add(const Duration(hours: 8));
+    final clock =
+        '${t.hour % 12 == 0 ? 12 : t.hour % 12}:${t.minute.toString().padLeft(2, "0")} ${t.hour < 12 ? "AM" : "PM"}';
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    return full ? '${months[t.month - 1]} ${t.day} · $clock PHT' : clock;
+  }
+
+  Widget summary(CropAnalysis? a) {
+    final pinned = s.uploadName != null;
+    final waiting = s.awaitingUpload;
+    final pending = a != null && suspect(a) && status(a) == 'Needs review';
+    return box(
+      col([
+        if (waiting) ...[
+          const LinearProgressIndicator(),
+          gap,
+          note('Waiting for the Pi to analyze this upload…'),
+        ] else if (a == null)
+          note('Waiting for a crop report.')
+        else
+          Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: SizedBox.square(
+                  dimension: MediaQuery.sizeOf(context).width < 400 ? 56 : 78,
+                  child: AnalysisImage(analysis: a),
+                ),
               ),
-            ),
-            TextButton(
-              onPressed: s.showLatestReport,
-              child: const Text('Show latest'),
+              const SizedBox(width: 12),
+              Expanded(
+                child: col([
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 3,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      pill(
+                        '●  ${suspect(a) ? status(a) : result(a)}',
+                        pending: pending,
+                      ),
+                      if (pinned)
+                        Tooltip(
+                          message: 'Show latest',
+                          child: InkWell(
+                            onTap: s.showLatestReport,
+                            child: note(
+                              'Pinned upload · ${stamp(a.capturedAt ?? a.analyzedAt)}',
+                            ),
+                          ),
+                        )
+                      else
+                        note(
+                          '${a.source == "camera" ? "Field camera" : "Latest report"} · ${stamp(a.capturedAt ?? a.analyzedAt)}',
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 5),
+                  Text(area(a.zone), style: bold.copyWith(fontSize: 20)),
+                  note(
+                    'Report #${a.displayAnalysisId} · ${suspect(a) ? "AI flagged possible pest damage" : result(a)}',
+                  ),
+                ]),
+              ),
+            ],
+          ),
+        gap,
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (a != null && !waiting)
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: mint,
+                  foregroundColor: green,
+                ),
+                onPressed: () => go(2, id: a.analysisId),
+                icon: const Icon(Icons.chevron_right),
+                label: Text(pending ? 'Review' : 'View'),
+              ),
+            if (pinned && waiting)
+              IconButton(
+                tooltip: 'Show latest',
+                onPressed: s.showLatestReport,
+                icon: const Icon(Icons.update, size: 20),
+              ),
+            UploadAnalysisButton(
+              connected: s.isEffectivelyConnected,
+              compact: true,
             ),
           ],
         ),
-      if (s.awaitingUpload) ...[
-        const LinearProgressIndicator(),
-        gap,
-        note('Waiting for the Pi to analyze this upload…'),
-      ] else if (a != null)
-        Row(
-          children: [
-            thumbnail(a),
-            const SizedBox(width: 12),
-            Expanded(
-              child: col([
-                Text(result(a), style: bold),
-                note('${date(a.capturedAt ?? a.analyzedAt)} · ${area(a.zone)}'),
-                if (suspect(a)) note(status(a)),
-              ]),
-            ),
-          ],
-        )
-      else
-        note('Waiting for a crop report.'),
-      gap,
-      Wrap(
-        spacing: 10,
-        runSpacing: 6,
+      ]),
+    );
+  }
+
+  Widget timeline(CropAnalysis a) {
+    final tr = treatment(a);
+    final done = tr?.elapsedDays(DateTime.now()) ?? 0;
+    final label = tr == null
+        ? 'Awaiting treatment'
+        : done == 7
+        ? 'Ready for reassessment'
+        : 'Day ${done + 1} of 7';
+    return col([
+      Row(
         children: [
-          if (a != null && !s.awaitingUpload)
-            OutlinedButton.icon(
-              onPressed: () => go(2, id: a.analysisId),
-              icon: const Icon(Icons.image_outlined),
-              label: const Text('View image & analysis'),
-            ),
-          upload(),
+          Expanded(
+            child: col([
+              Text(tr?.area ?? area(a.zone), style: bold),
+              note('Report #${a.displayAnalysisId} · $label'),
+            ]),
+          ),
+          TextButton.icon(
+            onPressed: () => go(2, id: a.analysisId),
+            icon: const Icon(Icons.chevron_right),
+            label: const Text('Open'),
+          ),
         ],
       ),
-    ]),
-  );
+      if (tr != null) ...[
+        const SizedBox(height: 8),
+        Row(
+          children: List.generate(7, (i) {
+            final current = i == done;
+            return Expanded(
+              child: Center(
+                child: FittedBox(
+                  child: Container(
+                    padding: const EdgeInsets.all(2),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        width: 2,
+                        color: current ? Colors.amber : Colors.transparent,
+                      ),
+                    ),
+                    child: CircleAvatar(
+                      radius: 14,
+                      backgroundColor: i < done
+                          ? const Color(0xff19734d)
+                          : current
+                          ? Colors.amber
+                          : paper,
+                      child: i < done
+                          ? const Icon(Icons.check, size: 17, color: ink)
+                          : Text(
+                              '${i + 1}',
+                              style: TextStyle(
+                                color: current ? paper : muted,
+                                fontSize: 14,
+                              ),
+                            ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }),
+        ),
+      ],
+    ]);
+  }
+
   Widget progress(CropAnalysis a) {
     final tr = treatment(a);
     return col([
@@ -380,19 +518,30 @@ class _FieldWatchState extends State<FieldWatch> {
       (a) => treatment(a) != null || status(a) == 'Confirmed',
     );
     return col([
-      Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        runSpacing: 6,
+      Row(
         children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              title('Field overview'),
-              note(date(DateTime.now()).substring(0, 10)),
-            ],
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    title('Field overview'),
+                    note(stamp(DateTime.now(), full: true)),
+                  ],
+                ),
+              ),
+            ),
           ),
-          climate(),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: FittedBox(fit: BoxFit.scaleDown, child: climate()),
+            ),
+          ),
         ],
       ),
       gap,
@@ -404,29 +553,28 @@ class _FieldWatchState extends State<FieldWatch> {
         col([
           Row(
             children: [
-              const Expanded(child: Text('Treatment', style: bold)),
+              const Expanded(
+                child: Text(
+                  'Treatment',
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: ink,
+                  ),
+                ),
+              ),
               TextButton.icon(
                 onPressed: () => go(2),
-                icon: const Icon(Icons.grass),
+                icon: const Icon(Icons.spa_outlined),
                 label: const Text('Crop health'),
               ),
             ],
           ),
-          if (tracked.isEmpty)
-            note('No confirmed cases in the available reports.'),
-          for (final a in tracked) ...[
+          if (tracked.isEmpty) ...[
             const Divider(),
-            Row(
-              children: [
-                Expanded(child: Text('Report ${a.displayAnalysisId}')),
-                TextButton(
-                  onPressed: () => go(2, id: a.analysisId),
-                  child: const Text('Open'),
-                ),
-              ],
-            ),
-            progress(a),
+            note('No confirmed cases in the available reports.'),
           ],
+          for (final a in tracked) ...[const Divider(height: 24), timeline(a)],
         ]),
       ),
     ]);
@@ -600,7 +748,14 @@ class _FieldWatchState extends State<FieldWatch> {
             ),
           if (st == 'Confirmed' || tr != null) ...[
             gap,
-            const Text('Treatment', style: bold),
+            const Text(
+              'Treatment',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                color: ink,
+              ),
+            ),
             gap,
             progress(a),
             if (tr == null) ...[
@@ -676,9 +831,7 @@ class _FieldWatchState extends State<FieldWatch> {
                     itemBuilder: (ctx, i) {
                       final a = all[i];
                       return Material(
-                        color: chosen.analysisId == a.analysisId
-                            ? mint
-                            : Colors.white,
+                        color: chosen.analysisId == a.analysisId ? mint : panel,
                         child: InkWell(
                           onTap: () => go(2, id: a.analysisId),
                           child: Padding(
@@ -801,20 +954,23 @@ class _FieldWatchState extends State<FieldWatch> {
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final all = records;
-    final theme = Theme.of(context);
+    final theme = ThemeData.dark(useMaterial3: true);
     return Theme(
       data: theme.copyWith(
         colorScheme: theme.colorScheme.copyWith(
           primary: green,
-          surface: Colors.white,
+          onPrimary: paper,
+          outlineVariant: edge,
+          onSurface: ink,
+          surface: panel,
         ),
         cardTheme: CardThemeData(
           elevation: 0,
           margin: EdgeInsets.zero,
-          color: Colors.white,
+          color: panel,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
-            side: const BorderSide(color: Color(0xffdce6e0)),
+            side: const BorderSide(color: Color(0xff38574b)),
           ),
         ),
         textButtonTheme: TextButtonThemeData(
@@ -850,7 +1006,7 @@ class _FieldWatchState extends State<FieldWatch> {
                     Positioned.fill(
                       child: SingleChildScrollView(
                         key: PageStorageKey('watch-$tab'),
-                        padding: EdgeInsets.all(width < 600 ? 12 : 20),
+                        padding: EdgeInsets.all(width < 600 ? 16 : 20),
                         child: Center(
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 1120),
@@ -910,4 +1066,81 @@ class _FieldWatchState extends State<FieldWatch> {
       ),
     );
   }
+}
+
+class _Humidity extends CustomPainter {
+  const _Humidity();
+  @override
+  void paint(Canvas c, Size size) {
+    final p = Paint()..color = const Color(0xff62b9fc);
+    c.drawPath(
+      Path()
+        ..moveTo(19, 1)
+        ..quadraticBezierTo(40, 28, 19, 30)
+        ..quadraticBezierTo(-2, 28, 19, 1),
+      p,
+    );
+    p
+      ..color = paper
+      ..strokeWidth = 1.6
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    c.drawLine(const Offset(16, 15), const Offset(22, 8), p);
+    c.drawCircle(const Offset(16, 9), 1.2, p);
+    c.drawCircle(const Offset(22, 14), 1.2, p);
+    for (final h in [20.0, 25.0]) {
+      final wave = Path()
+        ..moveTo(2, h)
+        ..cubicTo(9, h - 4, 10, h + 4, 16, h)
+        ..quadraticBezierTo(19, h - 2, 23, h);
+      c.drawPath(
+        wave,
+        p
+          ..color = paper
+          ..strokeWidth = 5,
+      );
+      c.drawPath(
+        wave,
+        p
+          ..color = const Color(0xff62b9fc)
+          ..strokeWidth = 1.8,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Humidity old) => false;
+}
+
+class _Wheat extends CustomPainter {
+  const _Wheat();
+  @override
+  void paint(Canvas c, Size size) {
+    final p = Paint()
+      ..color = const Color(0xffd7f18d)
+      ..strokeWidth = 1.3
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    c.translate(12, 12);
+    c.rotate(.7854);
+    c.drawLine(const Offset(0, 12), const Offset(0, -6), p);
+    c.drawOval(const Rect.fromLTWH(-2, -12, 4, 6), p);
+    for (final side in [-1, 1]) {
+      c.save();
+      c.scale(side.toDouble(), 1);
+      for (double y = -1; y <= 7; y += 4) {
+        c.drawPath(
+          Path()
+            ..moveTo(0, y)
+            ..quadraticBezierTo(0, y - 4, 5, y - 5)
+            ..quadraticBezierTo(5, y, 0, y),
+          p,
+        );
+      }
+      c.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Wheat old) => false;
 }

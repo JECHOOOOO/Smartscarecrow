@@ -5,8 +5,13 @@ import '../services/web_image_picker_stub.dart'
     if (dart.library.js_interop) '../services/web_image_picker_web.dart';
 
 class UploadAnalysisButton extends StatefulWidget {
-  const UploadAnalysisButton({required this.connected, super.key});
+  const UploadAnalysisButton({
+    this.compact = false,
+    required this.connected,
+    super.key,
+  });
 
+  final bool compact;
   final bool connected;
 
   @override
@@ -48,11 +53,9 @@ class _UploadAnalysisButtonState extends State<UploadAnalysisButton> {
         mimeType: picked.mimeType,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(message),
-        ),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -67,6 +70,13 @@ class _UploadAnalysisButtonState extends State<UploadAnalysisButton> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.compact)
+      return TextButton.icon(
+        key: const Key('upload-image-button'),
+        onPressed: widget.connected && !_uploading ? _handleUpload : null,
+        icon: const Icon(Icons.upload_outlined),
+        label: Text(_uploading ? 'Sending' : 'Upload'),
+      );
     return FilledButton.tonalIcon(
       key: const Key('upload-image-button'),
       onPressed: widget.connected && !_uploading ? _handleUpload : null,

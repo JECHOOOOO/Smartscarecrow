@@ -110,7 +110,8 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
 
   void _maybeAutoBoostCloudLive() {
     if (_autoBoostSent) return;
-    if (!liveAnalysisService.isConnected && liveAnalysisService.isCloudPiOnline) {
+    if (!liveAnalysisService.isConnected &&
+        liveAnalysisService.isCloudPiOnline) {
       _autoBoostSent = true;
       unawaited(liveAnalysisService.requestCloudLiveBoost().catchError((_) {}));
     }
@@ -207,11 +208,7 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
       }
       final cloudFrame = service.cloudLiveFrameBytes;
       final snapshotView = (cloudFrame != null && cloudFrame.isNotEmpty)
-          ? Image.memory(
-              cloudFrame,
-              fit: BoxFit.cover,
-              gaplessPlayback: true,
-            )
+          ? Image.memory(cloudFrame, fit: BoxFit.cover, gaplessPlayback: true)
           : const _CameraOfflineView(
               message:
                   'Pi is online via Cloud Firestore. Connecting Live HD video…',
@@ -236,10 +233,7 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
           },
         );
         if (rtcView != null) {
-          return Stack(
-            fit: StackFit.expand,
-            children: [snapshotView, rtcView],
-          );
+          return Stack(fit: StackFit.expand, children: [snapshotView, rtcView]);
         }
       }
       return snapshotView;
@@ -310,10 +304,9 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
 
     final (topColor, topIcon) = switch (topLabel) {
       'HUMAN' => (const Color(0xFF1E6EDC), Icons.person_rounded),
-      'ANIMALS/BIRDS' || 'BIRD' || 'ANIMAL' => (
-        const Color(0xFFD65A1E),
-        Icons.pets_rounded,
-      ),
+      'ANIMALS/BIRDS' ||
+      'BIRD' ||
+      'ANIMAL' => (const Color(0xFFD65A1E), Icons.pets_rounded),
       'NO FIELD' => (Colors.blueGrey, Icons.crop_free_rounded),
       _ => (const Color(0xFF147D61), Icons.grass_rounded),
     };
@@ -326,9 +319,7 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
                 ? color.withValues(alpha: 0.16)
                 : const Color(0xFFF1F5F2),
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: active ? color : const Color(0xFFDCE6DF),
-            ),
+            border: Border.all(color: active ? color : const Color(0xFFDCE6DF)),
           ),
           child: Text(
             '$label $pct%',
@@ -360,7 +351,12 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
       if (captureRes.isNotEmpty) captureRes,
       if (modelName.isNotEmpty)
         eagleEyeActive ? '$modelName + Eagle-Eye' : modelName,
-      if (autoCaptured) 'AUTO-CAPTURED' else if (motionActive) 'ZOOM SCAN' else 'Motion Zoom',
+      if (autoCaptured)
+        'AUTO-CAPTURED'
+      else if (motionActive)
+        'ZOOM SCAN'
+      else
+        'Motion Zoom',
     ];
 
     return Padding(
@@ -491,10 +487,290 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
         ? Colors.red.shade700
         : const Color(0xFF147D61);
 
+    Future<void> enlarge() async {
+      setState(() {
+        _fullscreenOpen = true;
+        if (_webRtcState != 'failed') {
+          _webRtcState = 'idle';
+        }
+      });
+      try {
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => LiveCameraFullscreenPage(
+              initialDetections: _detections.isNotEmpty
+                  ? _detections
+                  : service.liveDetections,
+              initialCloudBoostActive: _cloudBoostActive,
+            ),
+          ),
+        );
+      } finally {
+        if (mounted) {
+          setState(() {
+            _fullscreenOpen = false;
+            _webRtcAttempt++;
+          });
+        }
+      }
+    }
+
+    final controls = <OutlinedButton>[
+      OutlinedButton.icon(
+        onPressed: effectiveConnected
+            ? () {
+                setState(() {
+                  _paused = !_paused;
+                  if (!_paused) {
+                    _frameError = false;
+                    _tick = DateTime.now().millisecondsSinceEpoch;
+                    if (!lanConnected && cloudOnline && _preferWebRtc) {
+                      _webRtcState = 'connecting';
+                      _webRtcAttempt++;
+                    }
+                  }
+                });
+                _syncTimer();
+              }
+            : null,
+        icon: Icon(_paused ? Icons.play_arrow_rounded : Icons.pause_rounded),
+        label: Text(_paused ? 'Resume' : 'Pause'),
+      ),
+      if (!lanConnected && cloudOnline && kIsWeb)
+        OutlinedButton.icon(
+          onPressed: (!_preferWebRtc || _webRtcState == 'failed')
+              ? _retryWebRtc
+              : () {
+                  setState(() {
+                    _preferWebRtc = false;
+                    _webRtcState = 'idle';
+                  });
+                  if (!_cloudBoostActive) {
+                    unawaited(_toggleCloudBoost());
+                  }
+                },
+          icon: Icon(
+            (!_preferWebRtc || _webRtcState == 'failed')
+                ? Icons.hd_rounded
+                : Icons.photo_camera_back_rounded,
+          ),
+          label: Text(
+            (!_preferWebRtc || _webRtcState == 'failed')
+                ? 'Live HD (WebRTC)'
+                : 'Snapshot (2.5s)',
+          ),
+        )
+      else if (!lanConnected && cloudOnline)
+        OutlinedButton.icon(
+          onPressed: _toggleCloudBoost,
+          icon: Icon(
+            _cloudBoostActive ? Icons.bolt_rounded : Icons.cloud_sync_rounded,
+          ),
+          label: Text(
+            _cloudBoostActive ? 'Stop Cloud Live' : 'Cloud Live (2.5s)',
+          ),
+        ),
+    ];
+    if (widget.compact) {
+      const glass = Color(0xe010221e);
+      final live = badgeText.startsWith('LIVE');
+      final hd = live || isWebRtcConnecting;
+      final canCapture =
+          effectiveConnected &&
+          !cameraExplicitlyOffline &&
+          !_capturing &&
+          (!lanConnected || !_frameError);
+      Widget tag(String text, {bool dot = false}) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+        decoration: BoxDecoration(
+          color: glass,
+          borderRadius: BorderRadius.circular(9),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (dot) ...[
+              Icon(
+                Icons.circle,
+                size: 9,
+                color: live ? const Color(0xffbaf880) : badgeColor,
+              ),
+              const SizedBox(width: 7),
+            ],
+            Text(
+              text,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w800,
+                fontSize: 13,
+              ),
+            ),
+          ],
+        ),
+      );
+      Widget action(
+        String key,
+        String label,
+        IconData icon,
+        VoidCallback? tap,
+      ) => IconButton(
+        key: Key(key),
+        tooltip: label,
+        onPressed: tap,
+        style: IconButton.styleFrom(
+          backgroundColor: glass,
+          disabledBackgroundColor: glass,
+          foregroundColor: Colors.white,
+          disabledForegroundColor: Colors.white38,
+          side: const BorderSide(color: Colors.white38),
+          fixedSize: const Size.square(48),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+        icon: Icon(icon, size: 21),
+      );
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: LayoutBuilder(
+          builder: (context, bounds) {
+            final small = bounds.maxWidth < 380;
+            return SizedBox(
+              height: (bounds.maxWidth * .60).clamp(235.0, 610.0),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _buildViewport(service),
+                  const IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Colors.black26,
+                            Colors.transparent,
+                            Colors.transparent,
+                            Colors.black87,
+                          ],
+                          stops: [0, .22, .55, 1],
+                        ),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: EdgeInsets.all(small ? 10 : 15),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Tooltip(
+                              message: 'Stream controls',
+                              child: InkWell(
+                                onTap: () => showModalBottomSheet<void>(
+                                  context: context,
+                                  builder: (sheet) => SafeArea(
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(18),
+                                      child: Wrap(
+                                        spacing: 10,
+                                        runSpacing: 8,
+                                        children: controls
+                                            .map(
+                                              (control) => OutlinedButton(
+                                                onPressed:
+                                                    control.onPressed == null
+                                                    ? null
+                                                    : () {
+                                                        Navigator.pop(sheet);
+                                                        control.onPressed!();
+                                                      },
+                                                child: control.child,
+                                              ),
+                                            )
+                                            .toList(),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                child: tag(
+                                  live ? 'LIVE' : badgeText,
+                                  dot: true,
+                                ),
+                              ),
+                            ),
+                            if (hd)
+                              Tooltip(
+                                message: 'Configured stream target',
+                                child: tag('HD · 15 FPS'),
+                              )
+                            else if (effectiveConnected &&
+                                !cameraExplicitlyOffline &&
+                                !_paused)
+                              tag('Snapshot'),
+                          ],
+                        ),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Field camera',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Auto capture · 15 min',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: small ? 12 : 14,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            action(
+                              'camera-capture-button',
+                              'Capture & Analyze',
+                              _capturing
+                                  ? Icons.hourglass_top
+                                  : Icons.photo_camera_outlined,
+                              canCapture ? _captureNow : null,
+                            ),
+                            const SizedBox(width: 10),
+                            action(
+                              'camera-maximize-button',
+                              'Maximize live view',
+                              Icons.fullscreen,
+                              enlarge,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+    }
     return Card(
-      margin: widget.compact ? EdgeInsets.zero : const EdgeInsets.only(bottom: 14),
+      margin: widget.compact
+          ? EdgeInsets.zero
+          : const EdgeInsets.only(bottom: 14),
       child: Padding(
-        padding: widget.compact ? const EdgeInsets.all(12) : const EdgeInsets.all(16),
+        padding: widget.compact
+            ? const EdgeInsets.all(12)
+            : const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -557,33 +833,7 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
                         child: IconButton(
                           key: const Key('camera-maximize-button'),
                           tooltip: 'Maximize live view',
-                          onPressed: () async {
-                            setState(() {
-                              _fullscreenOpen = true;
-                              if (_webRtcState != 'failed') {
-                                _webRtcState = 'idle';
-                              }
-                            });
-                            try {
-                              await Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => LiveCameraFullscreenPage(
-                                    initialDetections: _detections.isNotEmpty
-                                        ? _detections
-                                        : service.liveDetections,
-                                    initialCloudBoostActive: _cloudBoostActive,
-                                  ),
-                                ),
-                              );
-                            } finally {
-                              if (mounted) {
-                                setState(() {
-                                  _fullscreenOpen = false;
-                                  _webRtcAttempt++;
-                                });
-                              }
-                            }
-                          },
+                          onPressed: enlarge,
                           icon: const Icon(
                             Icons.fullscreen_rounded,
                             color: Colors.white,
@@ -623,75 +873,17 @@ class _LiveCameraCardState extends State<LiveCameraCard> {
                       : const Icon(Icons.camera_alt_rounded),
                   label: Text(_capturing ? 'Capturing…' : 'Capture & Analyze'),
                 ),
-                OutlinedButton.icon(
-                  onPressed: effectiveConnected
-                      ? () {
-                          setState(() {
-                            _paused = !_paused;
-                            if (!_paused) {
-                              _frameError = false;
-                              _tick = DateTime.now().millisecondsSinceEpoch;
-                              if (!lanConnected && cloudOnline && _preferWebRtc) {
-                                _webRtcState = 'connecting';
-                                _webRtcAttempt++;
-                              }
-                            }
-                          });
-                          _syncTimer();
-                        }
-                      : null,
-                  icon: Icon(
-                    _paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
-                  ),
-                  label: Text(_paused ? 'Resume' : 'Pause'),
-                ),
-                if (!lanConnected && cloudOnline && kIsWeb)
-                  OutlinedButton.icon(
-                    onPressed: (!_preferWebRtc || _webRtcState == 'failed')
-                        ? _retryWebRtc
-                        : () {
-                            setState(() {
-                              _preferWebRtc = false;
-                              _webRtcState = 'idle';
-                            });
-                            if (!_cloudBoostActive) {
-                              unawaited(_toggleCloudBoost());
-                            }
-                          },
-                    icon: Icon(
-                      (!_preferWebRtc || _webRtcState == 'failed')
-                          ? Icons.hd_rounded
-                          : Icons.photo_camera_back_rounded,
-                    ),
-                    label: Text(
-                      (!_preferWebRtc || _webRtcState == 'failed')
-                          ? 'Live HD (WebRTC)'
-                          : 'Snapshot (2.5s)',
-                    ),
-                  )
-                else if (!lanConnected && cloudOnline)
-                  OutlinedButton.icon(
-                    onPressed: _toggleCloudBoost,
-                    icon: Icon(
-                      _cloudBoostActive
-                          ? Icons.bolt_rounded
-                          : Icons.cloud_sync_rounded,
-                    ),
-                    label: Text(
-                      _cloudBoostActive
-                          ? 'Stop Cloud Live'
-                          : 'Cloud Live (2.5s)',
-                    ),
-                  ),
+                ...controls,
               ],
             ),
             const SizedBox(height: 6),
-            if (!widget.compact) Text(
-              lanConnected
-                  ? 'Realtime AI detection runs locally on the Pi (zero Gemini quota). Press Capture & Analyze for rice-field health scan.'
-                  : 'Peer-to-peer Live HD video (zero video storage in Firestore). Automatically falls back to snapshots if blocked by network.',
-              style: const TextStyle(fontSize: 12, color: Colors.blueGrey),
-            ),
+            if (!widget.compact)
+              Text(
+                lanConnected
+                    ? 'Realtime AI detection runs locally on the Pi (zero Gemini quota). Press Capture & Analyze for rice-field health scan.'
+                    : 'Peer-to-peer Live HD video (zero video storage in Firestore). Automatically falls back to snapshots if blocked by network.',
+                style: const TextStyle(fontSize: 12, color: Colors.blueGrey),
+              ),
           ],
         ),
       ),
@@ -711,7 +903,9 @@ class _CameraOfflineView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ColoredBox(
-      color: const Color(0xFFE7EFEA),
+      color: Theme.of(context).brightness == Brightness.dark
+          ? const Color(0xff19352f)
+          : const Color(0xFFE7EFEA),
       child: Center(
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -723,7 +917,12 @@ class _CameraOfflineView extends StatelessWidget {
               Text(
                 message,
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.blueGrey, fontSize: 13),
+                style: TextStyle(
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? Colors.white70
+                      : Colors.blueGrey,
+                  fontSize: 13,
+                ),
               ),
             ],
           ),
