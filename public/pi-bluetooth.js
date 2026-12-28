@@ -1,4 +1,15 @@
 'use strict';
+if (window.top === window) {
+  location.replace('/?piwifi=1' + location.hash);
+} else {
+document.querySelector('header a').onclick = event => {
+  event.preventDefault();
+  parent.postMessage('sc-back',location.origin);
+};
+window.addEventListener('message',event=>{
+  if (event.source===parent && event.origin===location.origin && event.data==='sc-visible' &&
+      channel && !active && el('form').hidden) run('scan');
+});
 const service = 'b722a980-b1d7-49fe-93b7-beb667298af1';
 const characteristic = service.replace('980-', '981-');
 const el = id => document.getElementById(id);
@@ -73,8 +84,8 @@ async function rpc(action, args = {}) {
   for (let i=0;i<packet.length;i+=19)
     await send([i+19>=packet.length ? 69 : 68,...packet.slice(i,i+19)]);
   let first;
-  for (let i=0;i<65;i++) {
-    await sleep(350);
+  for (let i=0;i<68;i++) {
+    await sleep(i===0 ? 85 : i<4 ? 160 : 350);
     first = await read();
     if (first.length > 2) break;
   }
@@ -182,8 +193,7 @@ async function run(action,args,all=false) {
     while (data.accepted || data.busy) {
       note(data.message || 'Checking Wi-Fi…');
       if (Date.now()>end) throw Error('timeout');
-      await sleep(750);
-      data = await rpc('status');
+      data = await rpc('status',{wait:true});
     }
     if (data.error) {
       if (el('setup').hidden === false) reset();
@@ -227,3 +237,4 @@ el('join').onclick = () => {
   run('join',{key:selected.key,password});
 };
 window.addEventListener('pagehide',reset);
+}

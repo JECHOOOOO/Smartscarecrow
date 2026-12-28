@@ -6,7 +6,11 @@ import 'package:web/web.dart' as web;
 import 'cloud_firestore_service.dart';
 
 void openHotspotPage(String url) {
-  web.window.open(url, '_blank', 'noopener,noreferrer');
+  if (url == '/pi-bluetooth.html') {
+    web.window.dispatchEvent(web.Event('sc-open-bluetooth'));
+    return;
+  }
+  web.window.location.assign(url);
 }
 
 /// Signaling uses the signed-in account. Network selections and passwords
