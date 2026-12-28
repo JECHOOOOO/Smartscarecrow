@@ -1,0 +1,17 @@
+[Unit]
+Description=SmartScarecrow Bluetooth Wi-Fi bridge
+After=bluetooth.service scarecrow-ap.service
+Wants=bluetooth.service scarecrow-ap.service
+StartLimitIntervalSec=0
+[Service]
+ExecStartPre=/usr/sbin/rfkill unblock bluetooth
+ExecStart=/usr/bin/python3 -B /etc/scarecrow-ap/ble_wifi.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+UMask=0077
+[Install]
+WantedBy=multi-user.target

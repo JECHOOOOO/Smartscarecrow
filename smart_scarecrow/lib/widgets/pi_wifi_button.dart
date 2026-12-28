@@ -396,6 +396,14 @@ class _WifiState extends State<_WifiPage> {
             child: ListView(
               padding: const EdgeInsets.only(bottom: 24),
               children: [
+                if (kIsWeb)
+                  ListTile(
+                    leading: const Icon(Icons.bluetooth),
+                    title: const Text('Connect via Bluetooth'),
+                    subtitle: const Text('Scan and change Wi-Fi even when the Pi is offline'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: joining ? null : () => openHotspotPage('/pi-bluetooth.html'),
+                  ),
                 if (pending || joining)
                   const LinearProgressIndicator(minHeight: 2),
                 if (!loaded && pending)

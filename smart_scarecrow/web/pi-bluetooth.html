@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Pi Wi-Fi · Smart Scarecrow</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0e211c;color:#f1faf5;font:16px/1.55 system-ui}main{max-width:580px;margin:auto;padding:28px 16px}
+header,.row,footer{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{color:#b4dece;font-size:14px}a{color:#a0eac6}h1{margin:24px 0 0;font-size:30px}h2{font-size:18px;margin:0}p,small{color:#bdd5cb}p{margin:8px 0 16px}section{background:#19332b;border:1px solid #33584a;border-radius:18px;padding:18px;margin:14px 0}
+button,input{font:inherit;border:1px solid #477360;border-radius:12px;padding:10px 14px;color:inherit;background:#163129;max-width:100%}
+button{cursor:pointer;font-weight:600}button:disabled{opacity:.5;cursor:default}button:enabled:hover{border-color:#a5f2c6}.primary{background:#a5f2c6;color:#0a3326}
+input[type=password],input[type=text]{display:block;width:100%;margin:8px 0}input[type=file]{width:100%;margin-bottom:14px;font-size:14px}
+#list button{display:flex;width:100%;justify-content:space-between;align-items:center;text-align:left;margin-top:10px;gap:8px}
+small{font-size:13px;font-weight:400}strong,span,h2{overflow-wrap:anywhere}#note{color:#c2f4bd;min-height:1.5em}#info{margin:0 0 10px}footer{margin-top:16px}
+[hidden]{display:none!important}
+</style>
+<main>
+<header><a href="/">‹ Smart Scarecrow</a><span>Bluetooth · Local</span></header>
+<h1>Pi Wi-Fi</h1>
+<p>Connect the Pi to a router while the SmartScarecrow hotspot serves the ESP32.</p>
+<section id="setup">
+<h2>Pair with your Pi</h2>
+<p>Choose SmartScarecrow.pair from your SmartScarecrowData folder. It stays on this device. Then select the Pi in the Bluetooth window.</p>
+<input aria-label="Pairing file" id="file" type="file" accept=".pair">
+<button class="primary" id="pair" disabled>Connect via Bluetooth</button>
+</section>
+<p role="status" id="note"></p>
+<section hidden id="state">
+<h2 id="current"></h2>
+<p id="info"></p>
+<button id="drop">Disconnect router</button>
+</section>
+<section hidden id="nearby">
+<div class="row"><h2>Available Wi-Fi</h2><button id="scan">Scan again</button></div>
+<small>2.4 GHz · WPA2 · Scanned by the Pi</small>
+<div id="list"></div>
+</section>
+<section hidden id="form">
+<h2 id="target"></h2>
+<label>Wi-Fi password<input autocomplete="off" type="password" id="password"></label>
+<small id="saved"></small>
+<footer><button id="cancel">Cancel</button><button class="primary" id="join">Connect</button></footer>
+</section>
+<small>A channel change may briefly interrupt the ESP32. Keep this tab open until the Pi confirms the connection.</small>
+</main>
+<script src="pi-bluetooth.js"></script>
+</html>
