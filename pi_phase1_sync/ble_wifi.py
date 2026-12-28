@@ -70,6 +70,8 @@ def process(device, session, obj):
             '-H','Origin: '+url,'-H','Content-Type: application/json','--data-binary','@-',url+'/'+action],
             input=json.dumps(args, ensure_ascii=False).encode(), capture_output=True, timeout=21)
         data = json.loads(result.stdout)
+        if action == 'status' and data.get('busy'):
+            data = {'busy': True, 'message': data.get('message','')}
         if 'networks' in data:
             data['networks'] = [n for n in data['networks'] if n.get('available') or n['name']==data['name']]
             data['networks'] = data['networks'][:80]

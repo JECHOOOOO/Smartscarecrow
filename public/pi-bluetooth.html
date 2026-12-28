@@ -45,11 +45,12 @@ small{font-size:13px;font-weight:400}strong,span,h2{overflow-wrap:anywhere}#note
 </section>
 <section hidden id="form">
 <h2 id="target"></h2>
-<label>Wi-Fi password<input autocomplete="off" type="password" id="password"></label>
+<label id="pwlabel">Wi-Fi password<input autocomplete="off" type="password" id="password"></label>
 <small id="saved"></small>
+<button hidden id="change">Change password</button>
 <footer><button id="cancel">Cancel</button><button class="primary" id="join">Connect</button></footer>
 </section>
 <small>A channel change may briefly interrupt the ESP32. Keep this tab open until the Pi confirms the connection.</small>
 </main>
-<script src="pi-bluetooth.js?v=3"></script>
+<script src="pi-bluetooth.js?v=4"></script>
 </html>

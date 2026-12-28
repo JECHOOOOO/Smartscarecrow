@@ -124,8 +124,11 @@ function draw(data) {
       el('nearby').hidden = el('state').hidden = true;
       el('form').hidden = false;
       el('target').textContent = n.name;
-      el('saved').textContent = n.saved ? 'Leave blank to use the saved password.' : '';
-      el('password').focus();
+      el('password').value = '';
+      el('pwlabel').hidden = !!n.saved;
+      el('change').hidden = !n.saved;
+      el('saved').textContent = n.saved ? 'Saved on the Pi. Tap Connect to reuse the password. ' : 'Saved on the Pi after a successful connection.';
+      if (!n.saved) el('password').focus();
       note('');
     };
     list.append(btn);
@@ -175,11 +178,11 @@ async function run(action,args,all=false) {
     note(action === 'scan' ? 'Scanning from the Pi…' : 'Waiting for the Pi…');
     let data = await rpc(action,args);
     if (data.enabled === false && action === 'scan') data = await rpc('toggle',{enabled:true});
-    const end = Date.now()+90000;
+    const end = Date.now()+180000;
     while (data.accepted || data.busy) {
       note(data.message || 'Checking Wi-Fi…');
       if (Date.now()>end) throw Error('timeout');
-      await sleep(1800);
+      await sleep(750);
       data = await rpc('status');
     }
     if (data.error) {
@@ -209,11 +212,17 @@ el('pair').onclick = () => run('pair');
 el('all').onclick = () => run('pair',{},true);
 el('scan').onclick = () => run('scan');
 el('cancel').onclick = clearForm;
+el('change').onclick = () => {
+  el('pwlabel').hidden = false;
+  el('change').hidden = true;
+  el('saved').textContent = 'The new password is saved only after connecting.';
+  el('password').focus();
+};
 el('drop').onclick = () => { if (confirm('Disconnect the Pi from its router?')) run('disconnect'); };
 el('join').onclick = () => {
-  const password = el('password').value;
+  const password = el('pwlabel').hidden ? '' : el('password').value;
   const len = new TextEncoder().encode(password).length;
-  if (!(selected.saved && !len) && (len<8 || len>63)) return note('Use an 8–63 byte WPA2 password.');
+  if (!el('pwlabel').hidden && (len<8 || len>63)) return note('Use an 8–63 byte WPA2 password.');
   el('password').value = '';
   run('join',{key:selected.key,password});
 };
