@@ -24,6 +24,11 @@ small{font-size:13px;font-weight:400}strong,span,h2{overflow-wrap:anywhere}#note
 <h2 id="heading">Connect your phone</h2>
 <p id="guide">Checking this browser…</p>
 <button class="primary" id="pair" disabled>Connect via Bluetooth</button>
+<div id="help" hidden>
+<p>On Android, open this page in Chrome. Turn on Bluetooth and allow Nearby devices under Settings → Apps → Chrome → Permissions. On older phones, enable Location too.</p>
+<button id="all">Show all Bluetooth devices</button>
+<p>Choose only SmartScarecrow. If Chrome shows no picker, check Settings → Site settings → Bluetooth devices in Chrome.</p>
+</div>
 <details id="legacy" hidden><summary>Use an existing laptop key</summary>
 <input aria-label="Pairing file" id="file" type="file" accept=".pair"></details>
 </section>
@@ -46,5 +51,5 @@ small{font-size:13px;font-weight:400}strong,span,h2{overflow-wrap:anywhere}#note
 </section>
 <small>A channel change may briefly interrupt the ESP32. Keep this tab open until the Pi confirms the connection.</small>
 </main>
-<script src="pi-bluetooth.js?v=2"></script>
+<script src="pi-bluetooth.js?v=3"></script>
 </html>

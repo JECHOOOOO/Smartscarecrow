@@ -138,19 +138,27 @@ function busy(value) {
   el('pair').disabled = value || !(key || invite);
   el('file').disabled = value;
 }
-async function run(action,args) {
+async function run(action,args,all=false) {
   if (active) return;
+  let stage='request';
   busy(true);
   try {
     if (action === 'pair') {
-      device = await navigator.bluetooth.requestDevice({filters:[{services:[service]}]});
+      note('Select SmartScarecrow in the Bluetooth window.');
+      device = await navigator.bluetooth.requestDevice(all ?
+        {acceptAllDevices:true,optionalServices:[service]} :
+        {filters:[{services:[service]},{name:'SmartScarecrow'}],optionalServices:[service]});
+      stage='connect';
+      el('help').hidden=true;
       device.ongattserverdisconnected = () => {
         if (!channel) return;
         reset();
         note('Bluetooth disconnected. Pair again to check the Pi.');
       };
       const server = await device.gatt.connect();
+      stage='service';
       channel = await (await server.getPrimaryService(service)).getCharacteristic(characteristic);
+      stage='authorize';
       if (invite) {
         note('Authorizing this browser…');
         const secret=crypto.getRandomValues(new Uint8Array(32));
@@ -184,12 +192,21 @@ async function run(action,args) {
       action==='disconnect' && !data.name ? 'Router disconnected.' : data.message || 'Check the current connection.');
   } catch (e) {
     reset();
-    note(e.name==='NotFoundError' ? 'No Pi selected. Check Bluetooth and try again.' :
+    if (action==='pair' && stage==='request') {
+      el('help').hidden=false;
+      const available=await navigator.bluetooth.getAvailability?.().catch(()=>undefined);
+      note(available===false ? 'Chrome cannot access Bluetooth on this phone.' :
+        'Chrome did not return a device ('+e.name+'). If no window opened, check the permissions below.');
+      return;
+    }
+    note(stage==='service' ? 'Wi-Fi service not found. Reconnect to SmartScarecrow.' :
+      stage==='connect' ? 'Bluetooth connection failed. Move closer to the Pi and retry.' :
       invite ? 'Pairing incomplete. Check Bluetooth and retry. If the code was used, reload to try the saved key.' :
       'Could not verify the Pi. Check Bluetooth and reconnect. A new browser needs a fresh QR code.');
   } finally { busy(false); }
 }
 el('pair').onclick = () => run('pair');
+el('all').onclick = () => run('pair',{},true);
 el('scan').onclick = () => run('scan');
 el('cancel').onclick = clearForm;
 el('drop').onclick = () => { if (confirm('Disconnect the Pi from its router?')) run('disconnect'); };

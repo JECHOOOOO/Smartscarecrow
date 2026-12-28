@@ -158,7 +158,7 @@ if __name__ == '__main__':
                 Service=dbus.ObjectPath(SERVICE), Flags=dbus.Array(['read','write'],signature='s'))]
     root = Tree(bus,ROOT)
     ad = Advertising('/scad',ADV,Type='peripheral',ServiceUUIDs=dbus.Array([UUID],signature='s'),
-                     LocalName='SmartScarecrow')
+                     LocalName='SmartScarecrow', Discoverable=dbus.Boolean(True))
     def fail(err):
         print('Registration failed',err,flush=True)
         loop.quit()
