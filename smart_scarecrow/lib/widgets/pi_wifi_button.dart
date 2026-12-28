@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import '../services/live_analysis_service.dart';
 import '../services/pi_wifi_open.dart'
     if (dart.library.js_interop) '../services/pi_wifi_open_web.dart';
 
@@ -31,6 +32,8 @@ class _WifiState extends State<_WifiPage> {
   final peer = WifiPeer();
   bool local = false;
   bool loaded = false;
+  bool? hotspot;
+  DateTime? verifyingUntil;
   String note = '', current = '', ip = '';
   bool enabled = true,
       pending = false,
@@ -63,9 +66,9 @@ class _WifiState extends State<_WifiPage> {
             'Content-Type': 'application/json',
             if (!kIsWeb) 'Origin': 'http://10.42.27.1:8787',
           },
-          body: jsonEncode(args),
+          body: utf8.encode(jsonEncode(args)),
         )
-        .timeout(Duration(seconds: action == 'status' ? 3 : 16));
+        .timeout(Duration(seconds: action == 'status' ? 2 : 16));
     final data =
         jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
     if (!data.containsKey('networks') &&
@@ -84,13 +87,41 @@ class _WifiState extends State<_WifiPage> {
     if (action != 'scan' && action != 'status') {
       return local ? localCall(action, args) : peer.call(action, args);
     }
-    if (peer.connected || (!local && peer.available)) {
+    if (kIsWeb && !local && (!peer.connected || action == 'scan')) {
+      // Probe only with a read. A local route survives an uplink change.
+      try {
+        final status = await localCall('status', {});
+        if (status['networks'] is List) {
+          local = true;
+          peer.close();
+          if (action == 'status') return status;
+        }
+      } catch (_) {
+        // The browser may block access to a private HTTP address.
+      }
+      if (!mounted || (!local && !peer.connected && !peer.available)) {
+        throw StateError('No route');
+      }
+    }
+    if (!kIsWeb && !local && !peer.connected) {
+      if (liveAnalysisService.isConnected) {
+        local = true;
+      } else {
+        try {
+          await localCall('status', {});
+          local = true;
+        } catch (_) {
+          if (!mounted || !peer.available) rethrow;
+        }
+      }
+    }
+    if (!local && (peer.connected || peer.available)) {
       try {
         final data = await peer.call(action, args);
         local = false;
         return data;
       } catch (_) {
-        if (!mounted) rethrow;
+        if (!mounted || kIsWeb) rethrow;
       }
     }
     try {
@@ -107,12 +138,15 @@ class _WifiState extends State<_WifiPage> {
 
   Future<void> disconnect() async {
     editing = true;
+    timer?.cancel();
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Disconnect from $current?'),
-        content: const Text(
-          'To switch directly, cancel and select another network. Disconnecting may interrupt this screen until your device is on the SmartScarecrow hotspot.',
+        content: Text(
+          local
+              ? 'Only the router connection will be disconnected. Keep your device on SmartScarecrow.'
+              : 'This will end remote access. To switch directly, cancel and tap another network. To reconnect later, use the SmartScarecrow hotspot.',
         ),
         actions: [
           TextButton(
@@ -153,21 +187,30 @@ class _WifiState extends State<_WifiPage> {
         return;
       }
       note = d['message'] ?? '';
-      joining = d['accepted'] == true || (joining && d['busy'] == true);
+      if (d['accepted'] == true) {
+        verifyingUntil = DateTime.now().add(const Duration(seconds: 75));
+        if (!local) peer.close();
+      }
+      joining = d['accepted'] == true || d['busy'] == true;
+      if (!joining) verifyingUntil = null;
       if (d['networks'] != null) {
         loaded = true;
+        hotspot = d['hotspot'] as bool?;
         current = d['name'];
         ip = d['ip'];
         enabled = d['enabled'] ?? true;
         networks = List<Map<String, dynamic>>.from(d['networks']);
         networks.sort((a, b) => (b['signal'] as int).compareTo(a['signal']));
       }
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
         offline = true;
-        joining = false;
-        note =
-            'Pi unreachable. Check power and network access. Without internet, use the SmartScarecrow hotspot and tap refresh.';
+        joining = verifyingUntil?.isAfter(DateTime.now()) == true;
+        note = error is UnsupportedError
+            ? 'Sign in with the Pi owner account for remote access.'
+            : joining
+            ? 'Waiting for the Pi to reconnect. The change is not yet verified.'
+            : 'Pi unreachable. Check Pi power and Wi-Fi. For local control, connect this device to SmartScarecrow and scan again.';
       }
     } finally {
       if (mounted) {
@@ -184,9 +227,8 @@ class _WifiState extends State<_WifiPage> {
             ),
             () {
               if (mounted &&
-                  ModalRoute.of(context)?.isCurrent == true &&
-                  WidgetsBinding.instance.lifecycleState ==
-                      AppLifecycleState.resumed)
+                  !editing &&
+                  ModalRoute.of(context)?.isCurrent == true)
                 request(joining ? 'status' : 'scan');
             },
           );
@@ -339,7 +381,9 @@ class _WifiState extends State<_WifiPage> {
           if (enabled || offline || !loaded)
             IconButton(
               tooltip: 'Scan again',
-              onPressed: pending ? null : () => request('scan'),
+              onPressed: pending || (joining && !offline)
+                  ? null
+                  : () => request('scan'),
               icon: const Icon(Icons.refresh),
             ),
         ],
@@ -359,7 +403,23 @@ class _WifiState extends State<_WifiPage> {
                     padding: EdgeInsets.all(20),
                     child: Text('Scanning from the Pi…'),
                   ),
-                if (loaded && !offline && (local || !enabled))
+                if (loaded && !offline)
+                  ListTile(
+                    leading: Icon(local ? Icons.wifi : Icons.cloud_outlined),
+                    title: Text(
+                      local
+                          ? 'Local · SmartScarecrow'
+                          : 'Remote · Raspberry Pi',
+                    ),
+                    subtitle: Text(
+                      hotspot == false
+                          ? 'Hotspot unavailable'
+                          : hotspot == true || local
+                          ? 'SmartScarecrow hotspot active'
+                          : 'Select a 2.4 GHz WPA2 network to switch directly.',
+                    ),
+                  ),
+                if (loaded && !offline && (!enabled || (!kIsWeb && local)))
                   SwitchListTile(
                     title: const Text('Use Wi-Fi'),
                     subtitle: const Text('SmartScarecrow hotspot stays on'),
@@ -375,6 +435,12 @@ class _WifiState extends State<_WifiPage> {
                       vertical: 8,
                     ),
                     child: Text(note),
+                  ),
+                if (offline && kIsWeb)
+                  TextButton.icon(
+                    icon: const Icon(Icons.wifi),
+                    label: const Text('Pi Wi-Fi via hotspot'),
+                    onPressed: () => openHotspotPage(piWifiUrl),
                   ),
                 if (offline && loaded)
                   section('Last scan · reconnect to make changes'),

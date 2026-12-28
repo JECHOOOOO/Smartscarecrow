@@ -5,6 +5,10 @@ import 'dart:js_interop';
 import 'package:web/web.dart' as web;
 import 'cloud_firestore_service.dart';
 
+void openHotspotPage(String url) {
+  web.window.open(url, '_blank', 'noopener,noreferrer');
+}
+
 /// Signaling uses the signed-in account. Network selections and passwords
 /// travel on a separate WebRTC data channel, never in a Firestore document.
 class WifiPeer {
@@ -55,7 +59,13 @@ class WifiPeer {
         .streamWebRtcSession(id)
         .firstWhere((m) => m?['status'] == 'answer' || m?['status'] == 'error')
         .timeout(const Duration(seconds: 14));
-    if (answer?['status'] != 'answer') throw StateError('Unavailable');
+    if (answer?['status'] != 'answer') {
+      if (answer?['error_message'].toString().contains('owner account') ==
+          true) {
+        throw UnsupportedError('Pi owner account required');
+      }
+      throw StateError('Unavailable');
+    }
     await pc
         .setRemoteDescription(
           web.RTCSessionDescriptionInit(

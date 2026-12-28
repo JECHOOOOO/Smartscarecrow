@@ -5,3 +5,4 @@ class WifiPeer {
   Future<Map<String, dynamic>> call(String action, Map<String, dynamic> args) =>
       throw UnsupportedError('Use the local Pi connection');
 }
+void openHotspotPage(String url) => throw UnsupportedError('Web only');
