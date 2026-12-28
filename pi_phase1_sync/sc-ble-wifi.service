@@ -4,6 +4,8 @@ After=bluetooth.service scarecrow-ap.service
 Wants=bluetooth.service scarecrow-ap.service
 StartLimitIntervalSec=0
 [Service]
+StateDirectory=sc-ble-wifi
+StateDirectoryMode=0700
 ExecStartPre=/usr/sbin/rfkill unblock bluetooth
 ExecStart=/usr/bin/python3 -B /etc/scarecrow-ap/ble_wifi.py
 Restart=always

@@ -21,10 +21,11 @@ small{font-size:13px;font-weight:400}strong,span,h2{overflow-wrap:anywhere}#note
 <h1>Pi Wi-Fi</h1>
 <p>Connect the Pi to a router while the SmartScarecrow hotspot serves the ESP32.</p>
 <section id="setup">
-<h2>Pair with your Pi</h2>
-<p>Choose SmartScarecrow.pair from your SmartScarecrowData folder. It stays on this device. Then select the Pi in the Bluetooth window.</p>
-<input aria-label="Pairing file" id="file" type="file" accept=".pair">
+<h2 id="heading">Connect your phone</h2>
+<p id="guide">Checking this browser…</p>
 <button class="primary" id="pair" disabled>Connect via Bluetooth</button>
+<details id="legacy" hidden><summary>Use an existing laptop key</summary>
+<input aria-label="Pairing file" id="file" type="file" accept=".pair"></details>
 </section>
 <p role="status" id="note"></p>
 <section hidden id="state">
@@ -45,5 +46,5 @@ small{font-size:13px;font-weight:400}strong,span,h2{overflow-wrap:anywhere}#note
 </section>
 <small>A channel change may briefly interrupt the ESP32. Keep this tab open until the Pi confirms the connection.</small>
 </main>
-<script src="pi-bluetooth.js"></script>
+<script src="pi-bluetooth.js?v=2"></script>
 </html>

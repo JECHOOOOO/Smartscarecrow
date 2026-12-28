@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import threading
+import time
 from pathlib import Path
 import dbus
 import dbus.service as svc
@@ -20,6 +21,40 @@ manager = 'org.freedesktop.DBus.ObjectManager'
 key = AESGCM(Path('/etc/scarecrow-ap/ble.key').read_bytes())
 sessions = {}
 lock = threading.Lock()
+state = Path('/var/lib/sc-ble-wifi')
+
+
+def authenticate(session, packet):
+    mode = session['mode']
+    token = state / 'invite'
+    if mode == b'I':
+        if time.time() - token.stat().st_mtime > 3600:
+            raise ValueError
+        cipher = AESGCM(token.read_bytes())
+    elif mode == b'K':
+        cipher = AESGCM((state / session['id']).read_bytes())
+    else:
+        cipher = key
+    obj = json.loads(cipher.decrypt(packet[:12], packet[12:], session['challenge']))
+    if mode == b'I':
+        if obj.get('action') != 'enroll':
+            raise ValueError
+        ident = bytes.fromhex(obj['id'])
+        secret = bytes.fromhex(obj['secret'])
+        if len(ident) != 16 or len(secret) != 32:
+            raise ValueError
+        dest = state / ident.hex()
+        with dest.open('xb') as f:
+            f.write(secret)
+        try:
+            token.unlink()
+        except Exception:
+            dest.unlink()
+            raise
+        cipher = AESGCM(secret)
+        obj = {'action':'status','args':{}}
+    session['cipher'] = cipher
+    return obj
 
 
 def process(device, session, obj):
@@ -45,7 +80,7 @@ def process(device, session, obj):
     finally:
         lock.release()
     iv = os.urandom(12)
-    payload = iv + key.encrypt(iv, json.dumps(data,ensure_ascii=False).encode(), session['challenge'])
+    payload = iv + session['cipher'].encrypt(iv, json.dumps(data,ensure_ascii=False).encode(), session['challenge'])
     session['reply'] = len(payload).to_bytes(2,'big') + payload
 
 
@@ -85,8 +120,9 @@ class Characteristic(Node):
     def WriteValue(self, value, options):
         device = str(options['device'])
         buf = bytes(value)
-        if buf == b'H':
-            sessions[device] = dict(challenge=os.urandom(16), body=b'', page=0)
+        if buf in (b'H', b'I') or (len(buf)==17 and buf[:1]==b'K'):
+            sessions[device] = dict(challenge=os.urandom(16), body=b'', page=0,
+                                    mode=buf[:1], id=buf[1:].hex())
             return
         s = sessions.get(device)
         if not s:
@@ -100,12 +136,13 @@ class Characteristic(Node):
         if buf[:1] == b'E':
             s['used'] = True
             packet = s.pop('body')
-            try:
-                obj = json.loads(key.decrypt(packet[:12], packet[12:], s['challenge']))
-            except Exception:
-                raise dbus.exceptions.DBusException('Invalid key', name='org.bluez.Error.NotAuthorized') from None
             if not lock.acquire(False):
                 raise dbus.exceptions.DBusException('Busy', name='org.bluez.Error.InProgress')
+            try:
+                obj = authenticate(s, packet)
+            except Exception:
+                lock.release()
+                raise dbus.exceptions.DBusException('Invalid key', name='org.bluez.Error.NotAuthorized') from None
             threading.Thread(target=process,args=(device,s,obj),daemon=True).start()
 
 

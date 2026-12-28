@@ -5,11 +5,47 @@ const el = id => document.getElementById(id);
 const note = text => el('note').textContent = text;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 let key, device, channel, selected, active = false;
+let identity, invite, db;
+const hex = bytes => Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');
+const raw = str => Uint8Array.from(str.match(/../g),x=>parseInt(x,16));
+const importKey = bytes => crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['encrypt','decrypt']);
+const fragment = location.hash.slice(1);
+if (fragment) history.replaceState(null,'',location.pathname);
+function store(value) {
+  return new Promise((resolve,reject)=>{
+    const tx = db.transaction('phones',value?'readwrite':'readonly');
+    const table = tx.objectStore('phones');
+    const req = value ? table.put(value,'pi') : table.get('pi');
+    tx.oncomplete = ()=>resolve(req.result);
+    tx.onabort = ()=>reject(tx.error);
+  });
+}
+async function init() {
+  db = await new Promise((resolve,reject)=>{
+    const req=indexedDB.open('smart-scarecrow-ble',1);
+    req.onupgradeneeded=()=>req.result.createObjectStore('phones');
+    req.onsuccess=()=>resolve(req.result);
+    req.onerror=()=>reject(req.error);
+  });
+  const saved=await store();
+  if (/^[a-f0-9]{64}$/.test(fragment)) {
+    invite=await importKey(raw(fragment));
+    el('guide').textContent='Tap Connect, then choose SmartScarecrow to authorize this browser once.';
+  } else if (saved) {
+    key=saved.key;
+    identity=saved.id;
+    el('guide').textContent='This browser has a saved key. Choose SmartScarecrow in the Bluetooth window.';
+  } else {
+    el('guide').textContent='First time? Scan the private QR code with your phone camera and open it in Android Chrome.';
+    el('legacy').hidden=false;
+  }
+  el('pair').disabled=!(key || invite);
+}
 const supported = !!navigator.bluetooth && !!window.crypto?.subtle;
 if (!supported) {
-  el('file').disabled = true;
+  el('guide').textContent='Bluetooth is unavailable here.';
   note('Open this page in Chrome or Edge with Bluetooth enabled. This browser does not offer Web Bluetooth.');
-}
+} else init().catch(()=>note('Allow site storage in Chrome and reopen the pairing link.'));
 el('file').onchange = async () => {
   key = null;
   el('pair').disabled = true;
@@ -26,12 +62,13 @@ async function rpc(action, args = {}) {
     const v = await link.readValue();
     return new Uint8Array(v.buffer, v.byteOffset, v.byteLength).slice();
   };
-  await send([72]);
+  const enrolling = action === 'enroll';
+  await send(enrolling ? [73] : identity ? [75,...raw(identity)] : [72]);
   const additionalData = await read();
   if (additionalData.length !== 16) throw Error('challenge');
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const body = new TextEncoder().encode(JSON.stringify({action,args}));
-  const cipher = await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData},key,body);
+  const body = new TextEncoder().encode(JSON.stringify(enrolling ? {action,...args} : {action,args}));
+  const cipher = await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData},enrolling ? invite : key,body);
   const packet = new Uint8Array([...iv,...new Uint8Array(cipher)]);
   for (let i=0;i<packet.length;i+=19)
     await send([i+19>=packet.length ? 69 : 68,...packet.slice(i,i+19)]);
@@ -98,7 +135,7 @@ function draw(data) {
 function busy(value) {
   active = value;
   document.querySelectorAll('button').forEach(b => b.disabled = value);
-  el('pair').disabled = value || !key;
+  el('pair').disabled = value || !(key || invite);
   el('file').disabled = value;
 }
 async function run(action,args) {
@@ -114,6 +151,17 @@ async function run(action,args) {
       };
       const server = await device.gatt.connect();
       channel = await (await server.getPrimaryService(service)).getCharacteristic(characteristic);
+      if (invite) {
+        note('Authorizing this browser…');
+        const secret=crypto.getRandomValues(new Uint8Array(32));
+        identity=hex(crypto.getRandomValues(new Uint8Array(16)));
+        key=await importKey(secret);
+        // Keep a pending key in case the radio drops after the Pi accepts it.
+        await store({id:identity,key});
+        await rpc('enroll',{id:identity,secret:hex(secret)});
+        invite=null;
+        el('guide').textContent='Browser authorized. Select SmartScarecrow to reconnect.';
+      }
       action = 'scan';
     }
     note(action === 'scan' ? 'Scanning from the Pi…' : 'Waiting for the Pi…');
@@ -137,7 +185,8 @@ async function run(action,args) {
   } catch (e) {
     reset();
     note(e.name==='NotFoundError' ? 'No Pi selected. Check Bluetooth and try again.' :
-      'Could not verify the Pi. Check the pairing file and Bluetooth, then reconnect to see the current Wi-Fi.');
+      invite ? 'Pairing incomplete. Check Bluetooth and retry. If the code was used, reload to try the saved key.' :
+      'Could not verify the Pi. Check Bluetooth and reconnect. A new browser needs a fresh QR code.');
   } finally { busy(false); }
 }
 el('pair').onclick = () => run('pair');
