@@ -4,6 +4,12 @@
   const direct = new URLSearchParams(location.search).has('piwifi');
   const invitation = direct && /^#[a-f0-9]{64}$/.test(location.hash) ? location.hash : '';
   if (direct) history.replaceState(history.state, '', '/');
+  window.scSeasonRequest = async input => {
+    if(frame?.contentWindow?.scSeason) {
+      try {return await frame.contentWindow.scSeason(input);} catch (_) {}
+    }
+    return window.scWifiRequest(JSON.stringify({action:'season',args:JSON.parse(input)}));
+  };
   function open() {
     if (!panel) {
       panel = document.createElement('dialog');

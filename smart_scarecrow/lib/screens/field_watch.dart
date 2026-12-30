@@ -14,6 +14,11 @@ import '../widgets/treatment_days.dart';
 import '../widgets/upload_analysis_button.dart';
 import 'compact_monitoring_screen.dart';
 
+import '../services/pi_wifi_open.dart'
+    if (dart.library.js_interop) '../services/pi_wifi_open_web.dart'
+    show requestSeason;
+part 'season_card.dart';
+
 const panel = Color(0xff1b322b),
     edge = Color(0xff38574b),
     ink = Color(0xffeffbf2),
@@ -73,11 +78,18 @@ String area(String? a) =>
     ? 'Area unassigned'
     : 'Area ${a!.trim()}';
 bool suspect(CropAnalysis a) => a.classification == 'PEST_INFESTED';
+String stageLabel(CropAnalysis a) => switch (a.hybrid['harvest']) {
+  'RIPE_PANICLES' => 'Ready to harvest',
+  'ACTIVE_HARVEST' => 'Harvesting',
+  'COLLECTED_CROP' => 'Harvested crop',
+  _ => '',
+};
 String result(CropAnalysis a) => switch (a.classification) {
   'HEALTHY' => 'Healthy rice',
-  'HARVESTING' => 'Ripening or harvest signs',
-  'PEST_INFESTED' => 'Possible pest damage',
-  _ => 'New photo needed',
+  'HARVESTING' =>
+    stageLabel(a).isEmpty ? 'Ripening or harvest signs' : stageLabel(a),
+  'PEST_INFESTED' => 'Pest infested (damage flag)',
+  _ => a.hybrid['quality'] == 'NOT_RICE' ? 'No rice field' : 'New photo needed',
 };
 
 class FieldWatch extends StatefulWidget {
@@ -392,13 +404,12 @@ class _FieldWatchState extends State<FieldWatch> {
                   ),
                   const SizedBox(height: 5),
                   Text(area(a.zone), style: bold.copyWith(fontSize: 20)),
-                  note(
-                    'Report #${a.displayAnalysisId} · ${suspect(a) ? "AI flagged possible pest damage" : result(a)}',
-                  ),
+                  note('Report #${a.displayAnalysisId} · ${result(a)}'),
                 ]),
               ),
             ],
           ),
+        if (a != null && !waiting) ...hybridNotes(a),
         gap,
         Wrap(
           alignment: WrapAlignment.spaceBetween,
@@ -547,6 +558,8 @@ class _FieldWatchState extends State<FieldWatch> {
       gap,
       const LiveCameraCard(compact: true),
       gap,
+      SeasonCard(owner: widget.owner, remote: s.telemetry['crop_season']),
+      gap,
       summary(all.firstOrNull),
       gap,
       box(
@@ -666,6 +679,47 @@ class _FieldWatchState extends State<FieldWatch> {
     });
   }
 
+  List<Widget> hybridNotes(CropAnalysis a) {
+    final h = a.hybrid;
+    if (h.isEmpty) return [];
+    final cycle = h['cycle'];
+    final boxes = h['boxes'] as List? ?? [];
+    return [
+      if (stageLabel(a).isNotEmpty && a.classification != 'HARVESTING')
+        note('Field stage - ${stageLabel(a)}'),
+      if (cycle is Map && cycle['day'] != null)
+        note(
+          'At capture - day ${cycle['day']} of ${cycle['days']} from sowing - ${cycle['expected']} (estimated)',
+        ),
+      if (h['timing_warning'] != null)
+        Text(h['timing_warning'], style: const TextStyle(color: gold)),
+      if (h['check'] != null)
+        Text(h['check'], style: const TextStyle(color: green)),
+      for (final b in boxes)
+        if (b is Map)
+          note(
+            'YOLO - ${patchPosition(b)} - ${((b['score'] as num) * 100).round()}%',
+          ),
+      if (suspect(a))
+        note('Damage category only. Check the cause before treatment.'),
+    ];
+  }
+
+  String patchPosition(Map b) {
+    final x = (b['left'] + b['right']) / 2, y = (b['top'] + b['bottom']) / 2;
+    final row = y < .333
+        ? 'upper'
+        : y > .667
+        ? 'lower'
+        : 'middle';
+    final column = x < .333
+        ? 'left'
+        : x > .667
+        ? 'right'
+        : 'center';
+    return '$row $column of image';
+  }
+
   Widget report(CropAnalysis a) {
     final st = status(a);
     final tr = treatment(a);
@@ -696,6 +750,7 @@ class _FieldWatchState extends State<FieldWatch> {
         ),
         gap,
         Text('AI assessment · ${result(a)}', style: bold),
+        ...hybridNotes(a),
         Text(a.reason),
         for (final v in a.visibleEvidence) note('• $v'),
         gap,

@@ -20,6 +20,7 @@ class CropAnalysis {
     required this.analyzedAt,
     this.capturedAt,
     this.captureClock,
+    this.hybrid = const {},
     this.isLive = false,
   });
 
@@ -45,10 +46,13 @@ class CropAnalysis {
   final String source;
   final DateTime analyzedAt;
   final DateTime? capturedAt;
+  final Map<String, dynamic> hybrid;
   final String? captureClock;
   String get captureLabel => captureClock == 'unverified'
       ? 'Captured (time unverified)'
-      : captureClock == 'estimated' ? 'Captured (estimated)' : 'Captured';
+      : captureClock == 'estimated'
+      ? 'Captured (estimated)'
+      : 'Captured';
   final bool isLive;
 
   factory CropAnalysis.fromLiveJson(
@@ -94,6 +98,9 @@ class CropAnalysis {
       visibleEvidence: evidence.map((item) => item.toString()).toList(),
       source: json['source']?.toString() ?? 'Raspberry Pi · Gemini Vision',
       capturedAt: DateTime.tryParse(json['captured_at']?.toString() ?? ''),
+      hybrid: json['hybrid'] is Map
+          ? Map<String, dynamic>.from(json['hybrid'])
+          : const {},
       captureClock: json['capture_clock'] as String?,
       analyzedAt:
           DateTime.tryParse(json['analyzed_at']?.toString() ?? '') ??
@@ -161,6 +168,9 @@ class CropAnalysis {
       capturedAt: data['captured_at'] is Timestamp
           ? (data['captured_at'] as Timestamp).toDate()
           : DateTime.tryParse(data['captured_at']?.toString() ?? ''),
+      hybrid: data['hybrid'] is Map
+          ? Map<String, dynamic>.from(data['hybrid'])
+          : const {},
       captureClock: data['capture_clock'] as String?,
       analyzedAt: analyzedAt,
       isLive: true,

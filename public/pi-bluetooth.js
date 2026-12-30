@@ -308,6 +308,12 @@ el('file').onchange = async () => {
   busy(false);
   await resume();
 };
+window.scSeason = async input => {
+  if(active || !channel || !device?.gatt.connected) throw Error('Connect Pi first');
+  busy(true);
+  try { return JSON.stringify(await rpc('season',JSON.parse(input))); }
+  finally { busy(false); }
+};
 async function rpc(action, args = {}) {
   if (remote) return JSON.parse(await parent.scWifiRequest(JSON.stringify({action,args})));
   const link = channel;

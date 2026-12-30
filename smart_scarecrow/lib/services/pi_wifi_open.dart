@@ -7,3 +7,5 @@ class WifiPeer {
 }
 void openHotspotPage(String url) => throw UnsupportedError('Web only');
 void installWifiBridge() {}
+
+Future<Map<String,dynamic>> requestSeason(Map<String,dynamic> args) async => throw UnsupportedError('Web only');

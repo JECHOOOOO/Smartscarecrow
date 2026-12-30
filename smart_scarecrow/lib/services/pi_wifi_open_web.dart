@@ -19,7 +19,7 @@ void installWifiBridge() {
     owner = user;
     final body = jsonDecode(input.toDart) as Map<String, dynamic>;
     final action = body['action'] as String;
-    if (!const {'scan','status','join','disconnect','toggle'}.contains(action)) {
+    if (!const {'scan','status','join','disconnect','toggle','season'}.contains(action)) {
       throw UnsupportedError('Unknown action');
     }
     busy = true;
@@ -142,4 +142,11 @@ class WifiPeer {
       rethrow;
     }
   }
+}
+
+@JS('window.scSeasonRequest')
+external JSPromise<JSString> _season(JSString input);
+Future<Map<String,dynamic>> requestSeason(Map<String,dynamic> args) async {
+ final reply=await _season(jsonEncode(args).toJS).toDart.timeout(const Duration(seconds:45));
+ return Map<String,dynamic>.from(jsonDecode(reply.toDart));
 }
