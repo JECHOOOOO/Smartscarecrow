@@ -15,27 +15,21 @@ input[type=password],input[type=text]{display:block;width:100%;margin:8px 0}inpu
 #list button{display:flex;width:100%;justify-content:space-between;align-items:center;text-align:left;margin-top:10px;gap:8px}
 small{font-size:13px;font-weight:400}strong,span,h2{overflow-wrap:anywhere}#note{color:#c2f4bd;min-height:1.5em}#info{margin:0 0 10px}footer{margin-top:16px}
 [hidden]{display:none!important}
-#upload{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;margin:8px 0}
-#pair{width:100%;margin:8px 0}#qrnote{display:block;margin:0 0 10px}details{margin-top:16px}
+#camera,#upload{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;margin:8px 0}
+#pair{width:100%;margin:8px 0}#qrnote{display:block;margin:0 0 10px}details{margin-top:16px}summary{cursor:pointer;color:#a0eac6}#note:empty{display:none}
 </style>
 <main>
 <header><a href="/">‹ Smart Scarecrow</a><span id="route">Pi Wi-Fi</span></header>
 <h1>Pi Wi-Fi</h1>
-<p>Connect the Pi to a router while the SmartScarecrow hotspot serves the ESP32.</p>
-<button id="upload" disabled><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM14 14h3v3h4v4M14 19v3M21 13v2"/></svg>Upload QR code</button>
-<input id="qr" type="file" accept="image/png,image/jpeg,image/webp" hidden aria-label="Pairing QR image">
-<small id="qrnote" role="status">Choose a pairing image from Gallery. It stays on this device.</small>
+<p>Choose Wi-Fi for the Pi. Keep your phone on its current network.</p>
 <section id="setup" hidden>
-<h2 id="heading">Connect your phone</h2>
-<p id="guide">Checking this browser…</p>
-<button class="primary" id="pair" disabled>Connect via Bluetooth</button>
+<p id="guide"></p>
+<button class="primary" id="pair" disabled>Scan Wi-Fi</button>
 <div id="help" hidden>
 <p>On Android, open this page in Chrome. Turn on Bluetooth and allow Nearby devices under Settings → Apps → Chrome → Permissions. On older phones, enable Location too.</p>
 <button id="all">Show all Bluetooth devices</button>
 <p>Choose only SmartScarecrow. If Chrome shows no picker, check Settings → Site settings → Bluetooth devices in Chrome.</p>
 </div>
-<details id="legacy" hidden><summary>Use an existing laptop key</summary>
-<input aria-label="Pairing file" id="file" type="file" accept=".pair"></details>
 </section>
 <p role="status" id="note"></p>
 <button id="retry" hidden>Refresh Wi-Fi</button>
@@ -57,8 +51,16 @@ small{font-size:13px;font-weight:400}strong,span,h2{overflow-wrap:anywhere}#note
 <button hidden id="change">Change password</button>
 <footer><button id="cancel">Cancel</button><button class="primary" id="join">Connect</button></footer>
 </section>
-<small>A channel change may briefly interrupt the ESP32. Keep this tab open until the Pi confirms the connection.</small>
+<details id="pairing" hidden><summary>Pair with a QR code</summary>
+<button id="camera">Scan QR code</button>
+<input hidden id="photo" type="file" accept="image/*" capture="environment" aria-label="Take QR photo">
+<button id="upload" disabled><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM14 14h3v3h4v4M14 19v3M21 13v2"/></svg>Upload QR code</button>
+<input id="qr" type="file" accept="image/png,image/jpeg,image/webp" hidden aria-label="Pairing QR image">
+<small id="qrnote" role="status">Choose a pairing image from Gallery. It stays on this device.</small>
+<details id="legacy" hidden><summary>Use an existing laptop key</summary>
+<input aria-label="Pairing file" id="file" type="file" accept=".pair"></details>
+</details>
 </main>
 <script src="jsQR-1.4.0.js"></script>
-<script src="pi-bluetooth.js?v=9"></script>
+<script src="pi-bluetooth.js?v=10"></script>
 </html>
