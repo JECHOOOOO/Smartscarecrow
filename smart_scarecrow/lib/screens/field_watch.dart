@@ -615,14 +615,15 @@ class _FieldWatchState extends State<FieldWatch> {
             icon: const Icon(Icons.refresh),
             label: const Text('Refresh'),
           ),
-          TextButton.icon(
-            onPressed: () async {
-              s.stopCloudSync();
-              await cloudFirestoreService.signOut();
-            },
-            icon: const Icon(Icons.logout),
-            label: const Text('Sign out'),
-          ),
+          if (widget.owner != 'guest')
+            TextButton.icon(
+              onPressed: () async {
+                s.stopCloudSync();
+                await cloudFirestoreService.signOut();
+              },
+              icon: const Icon(Icons.logout),
+              label: const Text('Sign out'),
+            ),
         ],
       ),
     ]);

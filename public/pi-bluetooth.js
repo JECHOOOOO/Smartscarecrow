@@ -280,7 +280,7 @@ async function run(action,args,all=false,known=null) {
     const online = remote;
     reset();
     if (online) {
-      return note(action==='scan' ? 'Pi unavailable online. Sign in as the owner or use local Bluetooth.' :
+      return note(action==='scan' ? 'Pi unavailable online. Use local Bluetooth to connect.' :
         'The connection changed. Scan again to verify the Pi.');
     }
     if (known && (action==='scan' || action==='pair')) {

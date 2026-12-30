@@ -101,6 +101,7 @@ class _AuthGate extends StatelessWidget {
               liveAnalysisService.stopCloudSync();
             });
           }
+          if (kIsWeb) return const FieldWatch(owner: 'guest');
           return const LoginScreen();
         }
         if (!liveAnalysisService.cloudModeActive) {
