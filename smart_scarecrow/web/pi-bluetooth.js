@@ -89,16 +89,18 @@ async function init() {
     savedDevice=saved.deviceId;
     el('heading').textContent='Local access';
     el('pair').textContent='Reconnect Bluetooth';
-    el('guide').textContent='This browser is authorized. Select SmartScarecrow if the Pi is offline.';
+    el('guide').textContent=saved.pending ? 'Pairing was interrupted. Try reconnecting or upload a fresh QR code.' : 'This browser is authorized. Select SmartScarecrow if the Pi is offline.';
   } else if (/^[a-f0-9]{64}$/.test(fragment) && supported) {
     invite=await importKey(raw(fragment));
     el('guide').textContent='Tap Connect, then choose SmartScarecrow to authorize this browser once.';
   } else {
-    el('guide').textContent='First time? Scan the private QR code with your phone camera and open it in Android Chrome.';
+    el('guide').textContent='Choose Upload QR code above and select your private pairing image.';
     el('legacy').hidden=false;
   }
   el('pair').disabled=!(key || invite);
   ready=true;
+  el('upload').disabled=false;
+  if (saved && !saved.pending) el('qrnote').textContent='Already authorized. Upload a new code only to replace this pairing.';
   if (invite) {
     el('setup').hidden=false;
     el('retry').hidden=false;
@@ -106,6 +108,64 @@ async function init() {
 }
 const supported = !!navigator.bluetooth && !!window.crypto?.subtle;
 init().catch(()=>{ready=true;busy(false);el('setup').hidden=false;note('Allow site storage and reopen Pi Wi-Fi.');});
+el('upload').onclick = () => el('qr').click();
+el('qr').onchange = async () => {
+  const file = el('qr').files[0];
+  el('qr').value = '';
+  if (!file || active) return;
+  const hint = el('qrnote');
+  if (!supported) {
+    hint.textContent='Open this page in Android Chrome with Bluetooth enabled.';
+    return;
+  }
+  if (!['image/png','image/jpeg','image/webp'].includes(file.type) || file.size > 12000000) {
+    hint.textContent='Choose a PNG, JPG or WebP image up to 12 MB.';
+    return;
+  }
+  busy(true);
+  hint.textContent='Reading QR code…';
+  let image;
+  try {
+    image=await createImageBitmap(file);
+    const scale=Math.min(1,1600/Math.max(image.width,image.height));
+    const canvas=document.createElement('canvas');
+    canvas.width=Math.round(image.width*scale);
+    canvas.height=Math.round(image.height*scale);
+    const ctx=canvas.getContext('2d',{alpha:false});
+    ctx.fillStyle='white';
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.drawImage(image,0,0,canvas.width,canvas.height);
+    const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
+    const code=window.jsQR(pixels.data,canvas.width,canvas.height);
+    if (!code) {
+      hint.textContent='No QR code found. Choose the original image or a clearer screenshot.';
+      return;
+    }
+    const match=/^https:\/\/smartscarecrow\.vercel\.app\/pi-bluetooth\.html#([0-9a-f]{64})$/.exec(code.data);
+    if (!match) {
+      hint.textContent='This is not a SmartScarecrow pairing QR code.';
+      return;
+    }
+    if (identity && !(await store())?.pending && !confirm('Use a new invitation? Keep your current pairing unless you need to replace it.')) {
+      hint.textContent='Keeping your saved pairing.';
+      return;
+    }
+    invite=await importKey(raw(match[1]));
+    reset();
+    el('help').hidden=el('legacy').hidden=el('retry').hidden=true;
+    el('nearby').hidden=el('state').hidden=true;
+    el('heading').textContent='Authorize this phone';
+    el('guide').textContent='Tap Connect, then choose SmartScarecrow. The Pi will check this one-time code.';
+    el('pair').textContent='Connect via Bluetooth';
+    hint.textContent='QR code read. Each invitation works once and expires after one hour.';
+    note('');
+  } catch (_) {
+    hint.textContent='Unable to read this image. Try the original pairing PNG.';
+  } finally {
+    image?.close();
+    busy(false);
+  }
+};
 el('file').onchange = async () => {
   key = null;
   el('pair').disabled = true;
@@ -248,9 +308,22 @@ async function run(action,args,all=false,known=null) {
         identity=hex(crypto.getRandomValues(new Uint8Array(16)));
         key=await importKey(secret);
         // Keep a pending key in case the radio drops after the Pi accepts it.
+        const previous=await store();
+        if (!previous || previous.pending) await store({id:identity,key,deviceId:device.id,pending:true});
+        try {
+          await rpc('enroll',{id:identity,secret:hex(secret)});
+        } catch (error) {
+          if (previous && !previous.pending) {
+            identity=previous.id;
+            key=previous.key;
+            invite=null;
+          }
+          el('qrnote').textContent='Pairing not confirmed. Check Bluetooth or upload a fresh unused QR code.';
+          throw error;
+        }
         await store({id:identity,key,deviceId:device.id});
-        await rpc('enroll',{id:identity,secret:hex(secret)});
         invite=null;
+        el('qrnote').textContent='This browser is authorized. No need to upload again.';
         el('guide').textContent='Browser authorized. Select SmartScarecrow to reconnect.';
       }
       action = 'scan';
@@ -271,6 +344,9 @@ async function run(action,args,all=false,known=null) {
     if (data.error) {
       reset();
       return note(data.error);
+    }
+    if (!remote && identity && (await store())?.pending) {
+      await store({id:identity,key,deviceId:device.id});
     }
     draw(data);
     note(action==='scan' ? 'Scan complete.' :

@@ -15,11 +15,16 @@ input[type=password],input[type=text]{display:block;width:100%;margin:8px 0}inpu
 #list button{display:flex;width:100%;justify-content:space-between;align-items:center;text-align:left;margin-top:10px;gap:8px}
 small{font-size:13px;font-weight:400}strong,span,h2{overflow-wrap:anywhere}#note{color:#c2f4bd;min-height:1.5em}#info{margin:0 0 10px}footer{margin-top:16px}
 [hidden]{display:none!important}
+#upload{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;margin:8px 0}
+#pair{width:100%;margin:8px 0}#qrnote{display:block;margin:0 0 10px}details{margin-top:16px}
 </style>
 <main>
 <header><a href="/">‹ Smart Scarecrow</a><span id="route">Pi Wi-Fi</span></header>
 <h1>Pi Wi-Fi</h1>
 <p>Connect the Pi to a router while the SmartScarecrow hotspot serves the ESP32.</p>
+<button id="upload" disabled><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM14 14h3v3h4v4M14 19v3M21 13v2"/></svg>Upload QR code</button>
+<input id="qr" type="file" accept="image/png,image/jpeg,image/webp" hidden aria-label="Pairing QR image">
+<small id="qrnote" role="status">Choose a pairing image from Gallery. It stays on this device.</small>
 <section id="setup" hidden>
 <h2 id="heading">Connect your phone</h2>
 <p id="guide">Checking this browser…</p>
@@ -54,5 +59,6 @@ small{font-size:13px;font-weight:400}strong,span,h2{overflow-wrap:anywhere}#note
 </section>
 <small>A channel change may briefly interrupt the ESP32. Keep this tab open until the Pi confirms the connection.</small>
 </main>
-<script src="pi-bluetooth.js?v=8"></script>
+<script src="jsQR-1.4.0.js"></script>
+<script src="pi-bluetooth.js?v=9"></script>
 </html>
