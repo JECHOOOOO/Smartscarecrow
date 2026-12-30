@@ -8,7 +8,12 @@ document.querySelector('header a').onclick = event => {
 };
 window.addEventListener('message',event=>{
   if (event.source===parent && event.origin===location.origin && event.data==='sc-visible' &&
-      ready && !active && el('form').hidden) resume();
+      ready && !active && el('form').hidden) {
+    // Reopening the same panel should preserve its live controls and scroll.
+    // Explicit refresh buttons always call resume directly.
+    if (performance.now() < reuseUntil) return;
+    resume();
+  }
 });
 const service = 'b722a980-b1d7-49fe-93b7-beb667298af1';
 const characteristic = service.replace('980-', '981-');
@@ -18,6 +23,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 let key, device, channel, selected, active = false;
 let identity, invite, db;
 let ready=false, remote=false, last, savedDevice;
+let reuseUntil=0;
 const cacheName='sc-recent-wifi';
 function recent() {
   try {
@@ -151,6 +157,7 @@ function clearForm() {
   el('state').hidden = false;
 }
 function reset() {
+  reuseUntil=0;
   clearForm();
   remote=false;
   showRecent();
@@ -161,6 +168,7 @@ function reset() {
   device?.gatt?.disconnect();
 }
 function draw(data,stale=false) {
+  reuseUntil=stale ? 0 : performance.now()+60000;
   last=stale;
   el('retry').hidden=true;
   el('local').hidden=stale || !remote || !(key || invite) || !supported;
