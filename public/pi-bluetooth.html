@@ -17,14 +17,21 @@ small{font-size:13px;font-weight:400}strong,span,h2{overflow-wrap:anywhere}#note
 [hidden]{display:none!important}
 #camera,#upload{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;margin:8px 0}
 #pair{width:100%;margin:8px 0}#qrnote{display:block;margin:0 0 10px}details{margin-top:16px}summary{cursor:pointer;color:#a0eac6}#note:empty{display:none}
+.viewfinder{position:relative;width:min(100%,52vh);aspect-ratio:1;margin:12px auto;border-radius:18px;overflow:hidden;background:#081812}
+#preview{width:100%;height:100%;display:block;object-fit:cover}
+.viewfinder:after{content:"";position:absolute;inset:10%;border:2px solid #a5f2c6;border-radius:12px;box-shadow:0 0 0 100vmax #06161277}
+#stopCamera{width:100%;margin-bottom:10px}
+#qrnote{margin:10px 0;font-size:15px}
+#retry,#local{border:0;background:transparent;color:#a0eac6;font-size:14px}
+#pairing[open]{padding:16px;background:#19332b;border-radius:18px}
 </style>
 <main>
 <header><a href="/">‹ Smart Scarecrow</a><span id="route">Pi Wi-Fi</span></header>
 <h1>Pi Wi-Fi</h1>
-<p>Choose Wi-Fi for the Pi. Keep your phone on its current network.</p>
+<p>Only the Pi changes Wi-Fi. Your phone stays on its network.</p>
 <section id="setup" hidden>
 <p id="guide"></p>
-<button class="primary" id="pair" disabled>Scan Wi-Fi</button>
+<button class="primary" id="pair" disabled>Select Pi via Bluetooth</button>
 <div id="help" hidden>
 <p>On Android, open this page in Chrome. Turn on Bluetooth and allow Nearby devices under Settings → Apps → Chrome → Permissions. On older phones, enable Location too.</p>
 <button id="all">Show all Bluetooth devices</button>
@@ -40,7 +47,7 @@ small{font-size:13px;font-weight:400}strong,span,h2{overflow-wrap:anywhere}#note
 <button id="drop">Disconnect router</button>
 </section>
 <section hidden id="nearby">
-<div class="row"><h2 id="listTitle">Available Wi-Fi</h2><button id="scan">Scan again</button></div>
+<div class="row"><h2 id="listTitle">Available Wi-Fi</h2><button id="scan">Refresh</button></div>
 <small>2.4 GHz · WPA2 · Scanned by the Pi</small>
 <div id="list"></div>
 </section>
@@ -52,15 +59,20 @@ small{font-size:13px;font-weight:400}strong,span,h2{overflow-wrap:anywhere}#note
 <footer><button id="cancel">Cancel</button><button class="primary" id="join">Connect</button></footer>
 </section>
 <details id="pairing" hidden><summary>Pair with a QR code</summary>
-<button id="camera">Scan QR code</button>
-<input hidden id="photo" type="file" accept="image/*" capture="environment" aria-label="Take QR photo">
+<div id="qrActions"><button class="primary" id="camera">Scan QR code</button>
+
 <button id="upload" disabled><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM14 14h3v3h4v4M14 19v3M21 13v2"/></svg>Upload QR code</button>
 <input id="qr" type="file" accept="image/png,image/jpeg,image/webp" hidden aria-label="Pairing QR image">
-<small id="qrnote" role="status">Choose a pairing image from Gallery. It stays on this device.</small>
+</div>
+<div id="scanner" hidden>
+<div class="viewfinder"><video id="preview" muted autoplay playsinline aria-label="Live QR scanner"></video></div>
+<button id="stopCamera">Cancel</button>
+</div>
+<small id="qrnote" role="status">Scan the private QR or select it from Gallery.</small>
 <details id="legacy" hidden><summary>Use an existing laptop key</summary>
 <input aria-label="Pairing file" id="file" type="file" accept=".pair"></details>
 </details>
 </main>
 <script src="jsQR-1.4.0.js"></script>
-<script src="pi-bluetooth.js?v=10"></script>
+<script src="pi-bluetooth.js?v=11"></script>
 </html>
