@@ -1,4 +1,6 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'services/pi_wifi_open.dart'
+    if (dart.library.js_interop) 'services/pi_wifi_open_web.dart' show installWifiBridge;
 import 'screens/field_watch.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -13,6 +15,7 @@ import 'services/live_analysis_service.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  if (kIsWeb) installWifiBridge();
   liveAnalysisService.start();
   runApp(const SmartScarecrowApp(requireAuth: true));
 }

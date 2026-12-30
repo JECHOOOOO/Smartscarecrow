@@ -17,10 +17,10 @@ small{font-size:13px;font-weight:400}strong,span,h2{overflow-wrap:anywhere}#note
 [hidden]{display:none!important}
 </style>
 <main>
-<header><a href="/">‹ Smart Scarecrow</a><span>Bluetooth · Local</span></header>
+<header><a href="/">‹ Smart Scarecrow</a><span id="route">Pi Wi-Fi</span></header>
 <h1>Pi Wi-Fi</h1>
 <p>Connect the Pi to a router while the SmartScarecrow hotspot serves the ESP32.</p>
-<section id="setup">
+<section id="setup" hidden>
 <h2 id="heading">Connect your phone</h2>
 <p id="guide">Checking this browser…</p>
 <button class="primary" id="pair" disabled>Connect via Bluetooth</button>
@@ -33,13 +33,15 @@ small{font-size:13px;font-weight:400}strong,span,h2{overflow-wrap:anywhere}#note
 <input aria-label="Pairing file" id="file" type="file" accept=".pair"></details>
 </section>
 <p role="status" id="note"></p>
+<button id="retry" hidden>Refresh Wi-Fi</button>
+<button id="local" hidden>Use Bluetooth while offline</button>
 <section hidden id="state">
 <h2 id="current"></h2>
 <p id="info"></p>
 <button id="drop">Disconnect router</button>
 </section>
 <section hidden id="nearby">
-<div class="row"><h2>Available Wi-Fi</h2><button id="scan">Scan again</button></div>
+<div class="row"><h2 id="listTitle">Available Wi-Fi</h2><button id="scan">Scan again</button></div>
 <small>2.4 GHz · WPA2 · Scanned by the Pi</small>
 <div id="list"></div>
 </section>
@@ -52,5 +54,5 @@ small{font-size:13px;font-weight:400}strong,span,h2{overflow-wrap:anywhere}#note
 </section>
 <small>A channel change may briefly interrupt the ESP32. Keep this tab open until the Pi confirms the connection.</small>
 </main>
-<script src="pi-bluetooth.js?v=5"></script>
+<script src="pi-bluetooth.js?v=6"></script>
 </html>

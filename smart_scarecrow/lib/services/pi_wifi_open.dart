@@ -6,3 +6,4 @@ class WifiPeer {
       throw UnsupportedError('Use the local Pi connection');
 }
 void openHotspotPage(String url) => throw UnsupportedError('Web only');
+void installWifiBridge() {}

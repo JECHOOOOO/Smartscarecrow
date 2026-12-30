@@ -5,6 +5,39 @@ import 'dart:js_interop';
 import 'package:web/web.dart' as web;
 import 'cloud_firestore_service.dart';
 
+@JS('window.scWifiRequest')
+external set _request(JSFunction value);
+
+void installWifiBridge() {
+  final peer = WifiPeer();
+  String? owner;
+  bool busy = false;
+  Future<JSString> request(JSString input) async {
+    if (busy || !peer.available) throw StateError('Unavailable');
+    final user = cloudFirestoreService.currentUser!.uid;
+    if (owner != user) peer.close();
+    owner = user;
+    final body = jsonDecode(input.toDart) as Map<String, dynamic>;
+    final action = body['action'] as String;
+    if (!const {'scan','status','join','disconnect','toggle'}.contains(action)) {
+      throw UnsupportedError('Unknown action');
+    }
+    busy = true;
+    try {
+      final data = await peer.call(action, body['args'] as Map<String,dynamic>);
+      if (cloudFirestoreService.currentUser?.uid != user) {
+        peer.close();
+        throw StateError('Account changed');
+      }
+      if (data['accepted'] == true) peer.close();
+      return jsonEncode(data).toJS;
+    } finally {
+      busy = false;
+    }
+  }
+  _request = ((JSString input) => request(input).toJS).toJS;
+}
+
 void openHotspotPage(String url) {
   if (url == '/pi-bluetooth.html') {
     web.window.dispatchEvent(web.Event('sc-open-bluetooth'));

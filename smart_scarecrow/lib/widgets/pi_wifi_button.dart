@@ -15,7 +15,7 @@ class PiWifiButton extends StatelessWidget {
   Widget build(BuildContext context) => TextButton.icon(
     icon: const Icon(Icons.wifi_rounded, size: 20),
     label: const Text('Pi Wi-Fi'),
-    onPressed: () => Navigator.push(
+    onPressed: () => kIsWeb ? openHotspotPage('/pi-bluetooth.html') : Navigator.push(
       context,
       MaterialPageRoute<void>(builder: (_) => const _WifiPage()),
     ),
