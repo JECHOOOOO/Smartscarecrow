@@ -77,23 +77,53 @@ String area(String? a) =>
     ].contains(a?.trim().toLowerCase() ?? '')
     ? 'Area unassigned'
     : 'Area ${a!.trim()}';
-bool suspect(CropAnalysis a) => a.classification == 'PEST_INFESTED';
-String stageLabel(CropAnalysis a) => switch (a.hybrid['harvest']) {
-  'RIPE_PANICLES' => a.hybrid['timing_warning'] != null
-      ? 'Early ripening signs · verify in field'
-      : 'Ready to harvest',
-  'ACTIVE_HARVEST' => 'Harvesting',
-  'COLLECTED_CROP' => 'Harvested crop',
-  _ => '',
-};
-String result(CropAnalysis a) => switch (a.classification) {
-  'HEALTHY' when a.hybrid['timing_warning'] != null => 'Check crop stage',
-  'HEALTHY' => 'Healthy rice',
-  'HARVESTING' =>
-    stageLabel(a).isEmpty ? 'Ripening or harvest signs' : stageLabel(a),
-  'PEST_INFESTED' => 'Pest infested (damage flag)',
-  _ => a.hybrid['quality'] == 'NOT_RICE' ? 'No rice field' : 'New photo needed',
-};
+bool grainReview(CropAnalysis a) {
+  if (a.hybrid['damage'] == 'GRAIN_ANOMALY') return true;
+  // Older reports had no grain-specific observation. Flag ambiguous descriptions for review.
+  if (a.hybrid['harvest'] != 'RIPE_PANICLES' ||
+      !const {'NONE', 'FEEDING_PESTS'}.contains(a.hybrid['damage']))
+    return false;
+  return a.visibleEvidence.any(
+    (line) =>
+        RegExp(
+          r'\b(dark|black)\b.{0,45}\b(growths?|round|balls?|lumps?|smut)\b',
+          caseSensitive: false,
+        ).hasMatch(line) &&
+        RegExp(
+          r'grain|panicle|spikelet',
+          caseSensitive: false,
+        ).hasMatch(line) &&
+        !RegExp(r'\b(no|without|absent)\b', caseSensitive: false).hasMatch(line),
+  );
+}
+
+bool suspect(CropAnalysis a) =>
+    a.classification == 'PEST_INFESTED' || grainReview(a);
+String stageLabel(CropAnalysis a) =>
+    grainReview(a) && a.hybrid['harvest'] == 'RIPE_PANICLES'
+    ? 'Ripening signs visible'
+    : switch (a.hybrid['harvest']) {
+        'RIPE_PANICLES' =>
+          a.hybrid['timing_warning'] != null
+              ? 'Early ripening signs · verify in field'
+              : 'Ready to harvest',
+        'ACTIVE_HARVEST' => 'Harvesting',
+        'COLLECTED_CROP' => 'Harvested crop',
+        _ => '',
+      };
+String result(CropAnalysis a) => grainReview(a)
+    ? 'Possible grain damage'
+    : switch (a.classification) {
+        'HEALTHY' when a.hybrid['timing_warning'] != null => 'Check crop stage',
+        'HEALTHY' => 'Healthy rice',
+        'HARVESTING' =>
+          stageLabel(a).isEmpty ? 'Ripening or harvest signs' : stageLabel(a),
+        'PEST_INFESTED' => 'Pest infested (damage flag)',
+        _ =>
+          a.hybrid['quality'] == 'NOT_RICE'
+              ? 'No rice field'
+              : 'New photo needed',
+      };
 
 class FieldWatch extends StatefulWidget {
   const FieldWatch({super.key, required this.owner});
@@ -688,7 +718,8 @@ class _FieldWatchState extends State<FieldWatch> {
     final cycle = h['cycle'];
     final boxes = h['boxes'] as List? ?? [];
     return [
-      if (stageLabel(a).isNotEmpty && a.classification != 'HARVESTING')
+      if (stageLabel(a).isNotEmpty &&
+          (grainReview(a) || a.classification != 'HARVESTING'))
         note('Field stage - ${stageLabel(a)}'),
       if (cycle is Map && cycle['day'] != null)
         note(
@@ -696,7 +727,11 @@ class _FieldWatchState extends State<FieldWatch> {
         ),
       if (h['timing_warning'] != null)
         Text(h['timing_warning'], style: const TextStyle(color: gold)),
-      if (h['check'] != null)
+      if (grainReview(a))
+        note(
+          'Inspect the affected grains. The cause and harvest readiness are unconfirmed.',
+        )
+      else if (h['check'] != null)
         Text(h['check'], style: const TextStyle(color: green)),
       for (final b in boxes)
         if (b is Map)
@@ -754,8 +789,18 @@ class _FieldWatchState extends State<FieldWatch> {
         gap,
         Text('AI assessment · ${result(a)}', style: bold),
         ...hybridNotes(a),
-        Text(a.reason),
-        for (final v in a.visibleEvidence) note('• $v'),
+        if (grainReview(a))
+          ExpansionTile(
+            title: const Text('Original AI observations'),
+            children: [
+              Text(a.reason),
+              for (final v in a.visibleEvidence) note('• $v'),
+            ],
+          )
+        else ...[
+          Text(a.reason),
+          for (final v in a.visibleEvidence) note('• $v'),
+        ],
         gap,
         if (a.capturedAt != null)
           note('${a.captureLabel} · ${date(a.capturedAt!)}'),
@@ -763,7 +808,12 @@ class _FieldWatchState extends State<FieldWatch> {
         if (suspect(a)) ...[
           const Divider(height: 30),
           if (tr == null && (st == 'Needs review' || st == 'Review later')) ...[
-            const Text('Did you find pests in this area?', style: bold),
+            Text(
+              grainReview(a)
+                  ? 'Did you confirm grain damage?'
+                  : 'Did you find pests in this area?',
+              style: bold,
+            ),
             note(
               'Check the affected plants. If unsure, keep this report for another look.',
             ),
