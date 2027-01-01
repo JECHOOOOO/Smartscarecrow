@@ -93,7 +93,10 @@ bool grainReview(CropAnalysis a) {
           r'grain|panicle|spikelet',
           caseSensitive: false,
         ).hasMatch(line) &&
-        !RegExp(r'\b(no|without|absent)\b', caseSensitive: false).hasMatch(line),
+        !RegExp(
+          r'\b(no|without|absent)\b',
+          caseSensitive: false,
+        ).hasMatch(line),
   );
 }
 
@@ -716,7 +719,7 @@ class _FieldWatchState extends State<FieldWatch> {
     final h = a.hybrid;
     if (h.isEmpty) return [];
     final cycle = h['cycle'];
-    final boxes = h['boxes'] as List? ?? [];
+    final boxes = h['boxes'] is List ? h['boxes'] as List : const [];
     return [
       if (stageLabel(a).isNotEmpty &&
           (grainReview(a) || a.classification != 'HARVESTING'))
@@ -734,7 +737,7 @@ class _FieldWatchState extends State<FieldWatch> {
       else if (h['check'] != null)
         Text(h['check'], style: const TextStyle(color: green)),
       for (final b in boxes)
-        if (b is Map)
+        if (b is Map && b['score'] is num)
           note(
             'YOLO - ${patchPosition(b)} - ${((b['score'] as num) * 100).round()}%',
           ),
@@ -758,6 +761,52 @@ class _FieldWatchState extends State<FieldWatch> {
     return '$row $column of image';
   }
 
+  Widget markedPhoto(CropAnalysis a, double height) {
+    final count = damageRects(a).length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        GestureDetector(
+          onTap: () => showDialog<void>(
+            context: context,
+            builder: (ctx) => Dialog.fullscreen(
+              backgroundColor: Colors.black,
+              child: SafeArea(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    InteractiveViewer(maxScale: 8, child: DamagePhoto(a)),
+                    const Positioned(
+                      top: 8,
+                      right: 8,
+                      child: CloseButton(color: Colors.white),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: ColoredBox(
+              color: paper,
+              child: SizedBox(height: height, child: DamagePhoto(a)),
+            ),
+          ),
+        ),
+        if (suspect(a))
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: note(
+              count == 0
+                  ? 'Damage location unavailable'
+                  : 'Red boxes · ${a.hybrid["box_source"] == "gemini" ? "Gemini" : "YOLO"} estimates · Tap to zoom',
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget report(CropAnalysis a) {
     final st = status(a);
     final tr = treatment(a);
@@ -776,16 +825,7 @@ class _FieldWatchState extends State<FieldWatch> {
         ),
         note('${area(a.zone)} · ${a.uploadId != null ? 'Upload' : a.source}'),
         gap,
-        ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: ColoredBox(
-            color: paper,
-            child: SizedBox(
-              height: 242,
-              child: AnalysisImage(analysis: a, fit: BoxFit.contain),
-            ),
-          ),
-        ),
+        markedPhoto(a, 242),
         gap,
         Text('AI assessment · ${result(a)}', style: bold),
         ...hybridNotes(a),
@@ -1045,15 +1085,26 @@ class _FieldWatchState extends State<FieldWatch> {
       if (events.isEmpty) box(note('No events yet.')),
       for (final e in events)
         Card(
-          child: ListTile(
-            leading: Icon(
-              e.$4 == null ? Icons.flutter_dash : Icons.grass,
-              color: green,
-            ),
-            title: Text(e.$2),
-            subtitle: Text('${date(e.$1)} · ${e.$3}'),
-            trailing: e.$4 == null ? null : const Icon(Icons.chevron_right),
-            onTap: e.$4 == null ? null : () => go(2, id: e.$4!.analysisId),
+          child: Column(
+            children: [
+              ListTile(
+                leading: Icon(
+                  e.$4 == null ? Icons.flutter_dash : Icons.grass,
+                  color: green,
+                ),
+                title: Text(e.$2),
+                subtitle: Text('${date(e.$1)} · ${e.$3}'),
+                trailing: e.$4 == null ? null : const Icon(Icons.chevron_right),
+                onTap: e.$4 == null ? null : () => go(2, id: e.$4!.analysisId),
+              ),
+              if (e.$4 != null &&
+                  suspect(e.$4!) &&
+                  e.$2 != 'Treatment recorded')
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  child: markedPhoto(e.$4!, 180),
+                ),
+            ],
           ),
         ),
     ]);
