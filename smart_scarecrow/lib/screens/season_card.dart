@@ -69,7 +69,8 @@ class _SeasonCardState extends State<SeasonCard> {
           ? 'Loaded from Pi'
           : 'Saved on Pi';
     } catch (_) {
-      notice = 'No confirmation. Connect via Pi Wi-Fi → Bluetooth, then retry.';
+      notice =
+          'No confirmation. Connect via Pi Wi-Fi → Bluetooth, then load from Pi.';
     } finally {
       if (mounted)
         setState(() {
@@ -141,7 +142,9 @@ class _SeasonCardState extends State<SeasonCard> {
                   decoration: const InputDecoration(
                     labelText: 'Seedling age at transplant (days)',
                   ),
-                  onChanged: (s) => age = s,
+                  onChanged: (s) => refresh(() {
+                    age = s;
+                  }),
                 ),
               TextFormField(
                 initialValue: days,
@@ -150,12 +153,26 @@ class _SeasonCardState extends State<SeasonCard> {
                 decoration: const InputDecoration(
                   labelText: 'Days from sowing to maturity',
                 ),
-                onChanged: (s) => days = s,
+                onChanged: (s) => refresh(() {
+                  days = s;
+                }),
               ),
               gap,
               const Text(
                 '90 days is an example. Use the maturity period of your rice variety, including nursery days.',
               ),
+              if (start != null &&
+                  (int.tryParse(days) ?? 0) >= 70 &&
+                  (int.tryParse(days) ?? 241) <= 240 &&
+                  (!transplant ||
+                      ((int.tryParse(age) ?? 0) > 0 &&
+                          (int.tryParse(age) ?? 61) <= 60))) ...[
+                gap,
+                Text(
+                  'Estimated maturity · ${isoDay(DateTime.utc(start!.year, start!.month, start!.day).add(Duration(days: int.parse(days) - (transplant ? int.parse(age) : 0))))}',
+                  style: bold,
+                ),
+              ],
               if (error != null)
                 Text(
                   error!,
@@ -258,11 +275,25 @@ class _SeasonCardState extends State<SeasonCard> {
           note(
             '${age > 0 ? "Transplanted" : "Sown"} ${isoDay(start)} · Est. harvest ${isoDay(harvest)}',
           ),
-          note('Estimated stages · Verify maturity from grain heads.'),
+          note(
+            'Est. ripening from ${isoDay(harvest.subtract(const Duration(days: 30)))}',
+          ),
+          Text(
+            elapsed < 0
+                ? 'Schedule starts on the planting date'
+                : day > n
+                ? '${day - n} days past estimated maturity'
+                : day == n
+                ? 'Estimated maturity today'
+                : '${n - day} days to estimated maturity',
+            style: bold,
+          ),
+          note(
+            'Check filled grain heads before harvest. The calendar is a guide.',
+          ),
         ],
         if (notice != null) note(notice!),
       ]),
     );
   }
 }
-

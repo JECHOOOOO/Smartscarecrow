@@ -79,12 +79,15 @@ String area(String? a) =>
     : 'Area ${a!.trim()}';
 bool suspect(CropAnalysis a) => a.classification == 'PEST_INFESTED';
 String stageLabel(CropAnalysis a) => switch (a.hybrid['harvest']) {
-  'RIPE_PANICLES' => 'Ready to harvest',
+  'RIPE_PANICLES' => a.hybrid['timing_warning'] != null
+      ? 'Early ripening signs · verify in field'
+      : 'Ready to harvest',
   'ACTIVE_HARVEST' => 'Harvesting',
   'COLLECTED_CROP' => 'Harvested crop',
   _ => '',
 };
 String result(CropAnalysis a) => switch (a.classification) {
+  'HEALTHY' when a.hybrid['timing_warning'] != null => 'Check crop stage',
   'HEALTHY' => 'Healthy rice',
   'HARVESTING' =>
     stageLabel(a).isEmpty ? 'Ripening or harvest signs' : stageLabel(a),
