@@ -58,6 +58,16 @@ small{font-size:13px;font-weight:400}strong,span,h2{overflow-wrap:anywhere}#note
 <button hidden id="change">Change password</button>
 <footer><button id="cancel">Cancel</button><button class="primary" id="join">Connect</button></footer>
 </section>
+<section id="share" hidden>
+<div class="row"><h2>Pair another phone</h2><button id="generate">Generate QR</button></div>
+<small>Already paired? Select a network above to switch Wi-Fi without another code.</small>
+<div id="ticket" hidden>
+<canvas id="inviteQR" aria-label="One-time pairing code" style="display:block;width:min(100%,300px);height:auto;margin:16px auto;border-radius:10px"></canvas>
+<p>Scan with the new phone in Android Chrome. Keep this code private.</p>
+<div class="row"><button id="saveQR">Save QR image</button><button id="hideQR">Hide</button></div>
+</div>
+<p id="shareInfo" role="status"></p>
+</section>
 <details id="pairing" hidden><summary>Pair with a QR code</summary>
 <div id="qrActions"><button class="primary" id="camera">Scan QR code</button>
 
@@ -74,5 +84,6 @@ small{font-size:13px;font-weight:400}strong,span,h2{overflow-wrap:anywhere}#note
 </details>
 </main>
 <script src="jsQR-1.4.0.js"></script>
-<script src="pi-bluetooth.js?v=12"></script>
+<script src="qrcode-generator.js"></script>
+<script src="pi-bluetooth.js?v=13"></script>
 </html>

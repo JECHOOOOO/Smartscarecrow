@@ -9,7 +9,7 @@ document.querySelector('header a').onclick = event => {
 };
 window.addEventListener('message',event=>{
   if (event.source!==parent || event.origin!==location.origin) return;
-  if (event.data==='sc-hidden') stopScanner();
+  if (event.data==='sc-hidden') { stopScanner(); hideTicket(); }
   if (event.data==='sc-visible' &&
       ready && !active && el('form').hidden) {
     // Reopening the same panel should preserve its live controls and scroll.
@@ -349,6 +349,59 @@ async function rpc(action, args = {}) {
   const plain = await crypto.subtle.decrypt({name:'AES-GCM',iv:result.slice(2,14),additionalData},key,result.slice(14));
   return JSON.parse(new TextDecoder().decode(plain));
 }
+let expires=0, timer, shareEpoch=0;
+function hideTicket(message='') {
+  shareEpoch++;
+  clearTimeout(timer);
+  expires=0;
+  el('inviteQR').width=0;
+  el('ticket').hidden=true;
+  el('generate').textContent='Generate QR';
+  el('shareInfo').textContent=message;
+}
+function paintCode(code,canvas) {
+  const qr=qrcode(0,'M');
+  qr.addData('https://smartscarecrow.vercel.app/pi-bluetooth.html#'+code);
+  qr.make();
+  const n=qr.getModuleCount(), scale=10;
+  canvas.width=canvas.height=(n+8)*scale;
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle='#fff';
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle='#000';
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++)
+    if(qr.isDark(y,x)) ctx.fillRect((x+4)*scale,(y+4)*scale,scale,scale);
+}
+el('generate').onclick=async()=>{
+  if(active || remote || !channel || !device?.gatt.connected || invite) return;
+  if(expires && !confirm('Replace the unused pairing code?')) return;
+  hideTicket('Creating a private code on the Pi...');
+  const epoch=shareEpoch;
+  busy(true);
+  try {
+    const data=await rpc('invite');
+    if(epoch!==shareEpoch)return;
+    if(!/^[a-f0-9]{64}$/.test(data.invite) || data.seconds!==3600) throw Error();
+    paintCode(data.invite,el('inviteQR'));
+    expires=Date.now()+data.seconds*1000;
+    timer=setTimeout(()=>hideTicket('Code expired.'),data.seconds*1000);
+    el('ticket').hidden=false;
+    el('generate').textContent='Replace QR';
+    el('shareInfo').textContent='One use only. Expires at '+new Date(expires).toLocaleTimeString()+'.';
+    el('ticket').scrollIntoView({block:'nearest'});
+  } catch(_) {
+    hideTicket('Could not create a code. Reconnect to the Pi by Bluetooth and retry.');
+  } finally { busy(false); }
+};
+el('saveQR').onclick=()=>{
+  if(Date.now()>=expires)return hideTicket('Code expired.');
+  const a=document.createElement('a');
+  a.download='SmartScarecrow-pairing.png';
+  a.href=el('inviteQR').toDataURL('image/png');
+  a.click();
+};
+el('hideQR').onclick=()=>hideTicket('Hidden. The code still works until used, replaced or expired.');
+window.addEventListener('pagehide',()=>hideTicket());
 function clearForm() {
   el('password').value = '';
   el('form').hidden = true;
@@ -356,6 +409,8 @@ function clearForm() {
   el('state').hidden = false;
 }
 function reset() {
+  hideTicket();
+  el('share').hidden=true;
   reuseUntil=0;
   clearForm();
   remote=false;
@@ -371,6 +426,7 @@ function reset() {
 }
 function draw(data,stale=false) {
   reuseUntil=stale ? 0 : performance.now()+60000;
+  el('share').hidden=stale || remote || !channel || !device?.gatt.connected || !!invite;
   last=stale;
   el('scan').hidden=false;
   el('retry').hidden=true;
