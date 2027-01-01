@@ -956,7 +956,7 @@ class _FieldWatchState extends State<FieldWatch> {
           null,
         ),
       if (!onlyBirds)
-        for (final a in all)
+        for (final a in all.where((item) => item.isRiceField))
           (
             a.capturedAt ?? a.analyzedAt,
             result(a),
@@ -989,7 +989,7 @@ class _FieldWatchState extends State<FieldWatch> {
       ),
       gap,
       note(
-        'Local time · Bird history includes the last 500 events received in this browser.',
+        'Rice field reports only · Local time · Last 500 bird events on this browser.',
       ),
       gap,
       if (events.isEmpty) box(note('No events yet.')),
