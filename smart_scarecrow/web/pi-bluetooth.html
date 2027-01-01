@@ -23,25 +23,15 @@ small{font-size:13px;font-weight:400}strong,span,h2{overflow-wrap:anywhere}#note
 #stopCamera{width:100%;margin-bottom:10px}
 #qrnote{margin:10px 0;font-size:15px}
 #retry,#local{border:0;background:transparent;color:#a0eac6;font-size:14px}
-#pairing[open]{padding:16px;background:#19332b;border-radius:18px}
-</style>
+#share[open],#pairing[open]{padding:16px;background:#19332b;border-radius:18px}
+#share{margin:16px 0}#share .row{margin:12px 0}</style>
 <main>
 <header><a href="/">‹ Smart Scarecrow</a><span id="route">Pi Wi-Fi</span></header>
 <h1>Pi Wi-Fi</h1>
 <p>Only the Pi changes Wi-Fi. Your phone stays on its network.</p>
-<section id="share">
-<div class="row"><h2>Pair another phone</h2><button id="generate" disabled class="primary">Generate QR</button></div>
-<small>Use a paired device to issue a code. Switching Wi-Fi on this phone needs no new QR.</small>
-<div id="ticket" hidden>
-<canvas id="inviteQR" aria-label="One-time pairing code" style="display:block;width:min(100%,300px);height:auto;margin:16px auto;border-radius:10px"></canvas>
-<p>Scan with the new phone in Android Chrome. Keep this code private.</p>
-<div class="row"><button id="saveQR">Save QR image</button><button id="hideQR">Hide</button></div>
-</div>
-<p id="shareInfo" role="status"></p>
-</section>
 <section id="setup" hidden>
 <p id="guide"></p>
-<button class="primary" id="pair" disabled>Select Pi via Bluetooth</button>
+<button class="primary" id="pair" disabled>Connect Bluetooth</button>
 <div id="help" hidden>
 <p>On Android, open this page in Chrome. Turn on Bluetooth and allow Nearby devices under Settings → Apps → Chrome → Permissions. On older phones, enable Location too.</p>
 <button id="all">Show all Bluetooth devices</button>
@@ -68,6 +58,16 @@ small{font-size:13px;font-weight:400}strong,span,h2{overflow-wrap:anywhere}#note
 <button hidden id="change">Change password</button>
 <footer><button id="cancel">Cancel</button><button class="primary" id="join">Connect</button></footer>
 </section>
+<details id="share" hidden><summary>Pair another phone</summary>
+<div class="row"><button id="generate" disabled class="primary">Generate QR</button></div>
+<small>Create a one-time code for a different phone.</small>
+<div id="ticket" hidden>
+<canvas id="inviteQR" aria-label="One-time pairing code" style="display:block;width:min(100%,300px);height:auto;margin:16px auto;border-radius:10px"></canvas>
+<p>Scan with the new phone in Android Chrome. Keep this code private.</p>
+<div class="row"><button id="saveQR">Save QR image</button><button id="hideQR">Hide</button></div>
+</div>
+<p id="shareInfo" role="status"></p>
+</details>
 <details id="pairing" hidden><summary>Pair with a QR code</summary>
 <div id="qrActions"><button class="primary" id="camera">Scan QR code</button>
 
@@ -85,5 +85,5 @@ small{font-size:13px;font-weight:400}strong,span,h2{overflow-wrap:anywhere}#note
 </main>
 <script src="jsQR-1.4.0.js"></script>
 <script src="qrcode-generator.js"></script>
-<script src="pi-bluetooth.js?v=14"></script>
+<script src="pi-bluetooth.js?v=15"></script>
 </html>

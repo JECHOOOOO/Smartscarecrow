@@ -9,7 +9,7 @@ document.querySelector('header a').onclick = event => {
 };
 window.addEventListener('message',event=>{
   if (event.source!==parent || event.origin!==location.origin) return;
-  if (event.data==='sc-hidden') { stopScanner(); hideTicket(); }
+  if (event.data==='sc-hidden') { stopScanner(); hideTicket(); el('share').open=false; if(key && !invite) el('pairing').open=false; }
   if (event.data==='sc-visible' &&
       ready && !active && el('form').hidden) {
     // Reopening the same panel should preserve its live controls and scroll.
@@ -55,6 +55,13 @@ function wake(fresh=true) {
   if (fresh) attempts=0;
   resume();
 }
+function savedView() {
+  el('pairing').open=false;
+  el('pairing').querySelector('summary').textContent='Change pairing';
+  el('share').hidden=false;
+  el('legacy').hidden=true;
+  el('qrnote').textContent='Only replace this pairing to use a different Pi.';
+}
 function offerBluetooth() {
   el('setup').hidden=false;
   el('pair').hidden=false;
@@ -63,7 +70,7 @@ function offerBluetooth() {
     invite ? 'QR code read. Select SmartScarecrow over Bluetooth to finish pairing.' :
     'Pairing saved. Select SmartScarecrow over Bluetooth to see nearby Wi-Fi.';
   el('scan').hidden=!!last;
-  el('pair').textContent='Select Pi via Bluetooth';
+  el('pair').textContent='Connect Bluetooth';
   note('');
 }
 async function resume(manual=false) {
@@ -72,6 +79,7 @@ async function resume(manual=false) {
   el('retry').hidden=true;
   if (channel && device?.gatt.connected) return run('scan');
   if (remote && parent.scWifiRequest && !key && !invite) return run('scan');
+  if(key && !invite) el('pairing').open=false;
   el('setup').hidden=true;
   if (!invite) showRecent();
   else el("state").hidden=el("nearby").hidden=true;
@@ -82,7 +90,7 @@ async function resume(manual=false) {
     let known=device;
     try {
       if (!known) {
-        const devices=await navigator.bluetooth.getDevices?.() || [];
+        const devices=await Promise.race([navigator.bluetooth.getDevices?.(),sleep(2200).then(()=>[])]) || [];
         known=devices.find(d=>d.id===savedDevice) ||
           (!savedDevice && devices.find(d=>d.name==='SmartScarecrow'));
       }
@@ -163,9 +171,9 @@ async function init() {
   el('pairing').hidden=false;
   el('pairing').querySelector('summary').textContent=saved?'Change pairing':'Pair with a QR code';
   el('legacy').hidden=!!saved;
-  if(saved) el('qrnote').textContent='Use a new QR only to replace your current pairing.';
+  if(saved && !saved.pending) savedView();
   busy(false);
-  if (/^[a-f0-9]{64}$/.test(fragment) && supported) return useCode(fragment);
+  if ((!saved || saved.pending) && /^[a-f0-9]{64}$/.test(fragment) && supported) return useCode(fragment);
   await resume();
 }
 const supported = !!navigator.bluetooth && !!window.crypto?.subtle;
@@ -549,6 +557,7 @@ async function run(action,args,all=false,known=null,issue=false) {
         }
         await store({id:identity,key,deviceId:device.id});
         invite=null;
+        savedView();
         el('qrnote').textContent='This browser is authorized. No need to upload again.';
         el('pairing').querySelector('summary').textContent='Change pairing';
       }
@@ -577,10 +586,11 @@ async function run(action,args,all=false,known=null,issue=false) {
       reset();
       return note(data.error);
     }
-    if (!remote && identity && ((await store())?.pending || savedDevice!==device.id)) {
+    if (!remote && key && device && ((await store())?.pending || savedDevice!==device.id)) {
       savedDevice=device.id;
       await store({id:identity,key,deviceId:device.id});
     }
+    if(!remote && key) savedView();
     draw(data);
     note(action==='scan' ? '' :
       action==='join' && data.name===selected.name && data.ip ? 'Connected to '+data.name :
@@ -588,7 +598,7 @@ async function run(action,args,all=false,known=null,issue=false) {
   } catch (e) {
     const online = remote;
     reset();
-    if (stage==='authorize' && action==='pair') {
+    if (stage==='authorize' && action==='pair' && invite) {
       el('pairing').open=true;
       return note('Pairing was not confirmed. Check Bluetooth and use an unused QR if needed.');
     }
@@ -603,7 +613,7 @@ async function run(action,args,all=false,known=null,issue=false) {
     }
     if (action==='pair' && stage==='request') {
       if (e.name==='NotFoundError' || e.name==='SecurityError') {
-        return note('Tap Select Pi via Bluetooth and choose SmartScarecrow.');
+        return note('Tap Connect Bluetooth and choose SmartScarecrow.');
       }
       el('help').hidden=false;
       const available=await navigator.bluetooth.getAvailability?.().catch(()=>undefined);
@@ -615,10 +625,11 @@ async function run(action,args,all=false,known=null,issue=false) {
     note(stage==='service' ? 'Wi-Fi service not found. Reconnect to SmartScarecrow.' :
       stage==='connect' ? 'Bluetooth connection failed. Move closer to the Pi and retry.' :
       invite ? 'Pairing incomplete. Check Bluetooth and retry. If the code was used, reload to try the saved key.' :
-      'Could not verify the Pi. Check Bluetooth and reconnect. A new browser needs a fresh QR code.');
+      'Could not connect. Check Bluetooth and select SmartScarecrow again.');
   } finally { busy(false); }
 }
 el('pair').onclick = () => run('pair');
+el('share').addEventListener('toggle',()=>{if(!el('share').open)hideTicket();});
 el('local').onclick = () => remote ? run('pair') : onlineScan();
 el('retry').onclick = onlineScan;
 el('all').onclick = () => run('pair',{},true);
