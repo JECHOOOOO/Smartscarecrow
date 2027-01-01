@@ -19,7 +19,7 @@
       frame.title = 'Bluetooth Wi-Fi';
       frame.allow = "bluetooth 'self'; camera 'self'";
       frame.style.cssText = 'display:block;border:0;width:100%;height:100%';
-      frame.src = '/pi-bluetooth.html' + invitation;
+      frame.src = '/pi-bluetooth.html?v=14' + invitation;
       panel.append(frame);
       document.body.append(panel);
       panel.addEventListener('close',()=>frame.contentWindow.postMessage('sc-hidden',location.origin));

@@ -373,7 +373,29 @@ function paintCode(code,canvas) {
     if(qr.isDark(y,x)) ctx.fillRect((x+4)*scale,(y+4)*scale,scale,scale);
 }
 el('generate').onclick=async()=>{
-  if(active || remote || !channel || !device?.gatt.connected || invite) return;
+  if(active)return;
+  if(invite) {
+    el('shareInfo').textContent='Finish pairing this browser before generating another code.';
+    return;
+  }
+  if(!key){
+    el('shareInfo').textContent='This browser is not paired. Generate the code on a paired device, then scan or upload it here.';
+    el('pairing').open=true;
+    el('pairing').scrollIntoView({block:'nearest'});
+    el('qrnote').textContent='Use a paired device to generate the QR. For first setup, use the private QR or laptop key.';
+    return;
+  }
+  if(!supported){
+    el('shareInfo').textContent='Open Pi Wi-Fi in a paired Chrome browser with Bluetooth enabled.';
+    return;
+  }
+  if(remote || !channel || !device?.gatt.connected) {
+    el('shareInfo').textContent='Select SmartScarecrow via Bluetooth to generate your code.';
+    return run('pair',{},false,null,true);
+  }
+  return issueTicket();
+};
+async function issueTicket() {
   if(expires && !confirm('Replace the unused pairing code?')) return;
   hideTicket('Creating a private code on the Pi...');
   const epoch=shareEpoch;
@@ -410,7 +432,6 @@ function clearForm() {
 }
 function reset() {
   hideTicket();
-  el('share').hidden=true;
   reuseUntil=0;
   clearForm();
   remote=false;
@@ -426,7 +447,6 @@ function reset() {
 }
 function draw(data,stale=false) {
   reuseUntil=stale ? 0 : performance.now()+60000;
-  el('share').hidden=stale || remote || !channel || !device?.gatt.connected || !!invite;
   last=stale;
   el('scan').hidden=false;
   el('retry').hidden=true;
@@ -483,7 +503,7 @@ function busy(value) {
   el('pair').hidden = !(key || invite);
   el('file').disabled = value;
 }
-async function run(action,args,all=false,known=null) {
+async function run(action,args,all=false,known=null,issue=false) {
   if (active) return;
   clearTimeout(retryTimer);
   let stage='request';
@@ -531,6 +551,11 @@ async function run(action,args,all=false,known=null) {
         invite=null;
         el('qrnote').textContent='This browser is authorized. No need to upload again.';
         el('pairing').querySelector('summary').textContent='Change pairing';
+      }
+      if(issue){
+        note('');
+        await issueTicket();
+        return;
       }
       action = 'scan';
       stage='scan';
